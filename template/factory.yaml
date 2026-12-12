@@ -1,0 +1,33 @@
+schemaVersion: "osfs/0.1"
+name: my-factory
+
+github:
+  appId: "000000"
+  # Replace with your numeric GitHub user ID: `gh api user --jq .id`
+  allowedActorIds: [12345]
+  branchPrefix: "factory/"
+  draftPrOnly: true
+
+secretProviders:
+  local-env:
+    type: env
+    prefix: "OSF_DEV_"
+  # Example 1Password provider (scoped strictly to one dedicated dev vault):
+  # op-app:
+  #   type: 1password
+  #   vault: "factory-my-app-dev"
+
+projects:
+  my-app:
+    repo: "myorg/my-app"
+    defaultRuntime: local
+
+defaults:
+  harness: codex
+  timeout: 30m
+  maxConcurrentRuns: 2
+
+mesh:
+  # Leave empty for Tailscale Free, or set https://mesh.example.com for self-hosted Headscale
+  controlUrl: ""
+  operatorGroup: "group:operators"

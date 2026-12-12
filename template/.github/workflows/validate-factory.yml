@@ -1,0 +1,32 @@
+name: Validate Factory Spec
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install osf CLI
+        env:
+          OSF_VERSION: v0.1.0
+        run: |
+          if ! command -v osf >/dev/null 2>&1; then
+            curl -fsSL -o /usr/local/bin/osf \
+              "https://github.com/open-software-factory/open-software-factory/releases/download/${OSF_VERSION}/osf-linux-amd64"
+            chmod 0755 /usr/local/bin/osf
+          fi
+
+      - name: Validate osfs/0.1 specification
+        run: osf validate .
+
+      - name: Compile deterministic manifest.json
+        run: osf compile . --out /tmp/manifest.json

@@ -1,0 +1,54 @@
+name: Deploy Cloudflare Ingress Bridge
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "factory.yaml"
+      - "runtimes/*.yaml"
+      - "automations/*.md"
+      - "cloudflare-ingress/**"
+      - ".github/workflows/deploy-ingress.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: cloudflare-ingress
+    steps:
+      - name: Checkout signed factory spec
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install osf CLI
+        env:
+          OSF_VERSION: v0.1.0
+        run: |
+          if ! command -v osf >/dev/null 2>&1; then
+            curl -fsSL -o /usr/local/bin/osf \
+              "https://github.com/open-software-factory/open-software-factory/releases/download/${OSF_VERSION}/osf-linux-amd64"
+            chmod 0755 /usr/local/bin/osf
+          fi
+
+      - name: Validate & compile manifest.json
+        run: |
+          osf validate .
+          osf compile . --out cloudflare-ingress/src/manifest.json
+
+      - name: Deploy Worker via cf CLI
+        working-directory: cloudflare-ingress
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npx cf deploy

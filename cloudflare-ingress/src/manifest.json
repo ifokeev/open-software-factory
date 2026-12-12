@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "osfs/0.1",
+  "factoryName": "my-factory",
+  "allowedActorIds": [12345],
+  "routes": [
+    {
+      "automationId": "fix-issue",
+      "project": "my-app",
+      "repo": "myorg/my-app",
+      "event": "issue_labeled",
+      "label": "autopilot",
+      "runtime": "local",
+      "concurrency": "queue"
+    }
+  ],
+  "cronJobs": []
+}

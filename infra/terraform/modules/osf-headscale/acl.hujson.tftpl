@@ -1,0 +1,18 @@
+{
+  // Strictly asymmetric one-way management ACL for Open Software Factory.
+  // Operators can SSH and preview dev servers on runtime VMs; runtimes CANNOT initiate
+  // connections to operators or to other runtime VMs.
+  "groups": {
+    "group:operators": ["${operator_user}"]
+  },
+  "tagOwners": {
+    "tag:osf-runtime": ["group:operators"]
+  },
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["group:operators"],
+      "dst": ["tag:osf-runtime:22,3000-9999"]
+    }
+  ]
+}

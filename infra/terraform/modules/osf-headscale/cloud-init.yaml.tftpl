@@ -1,0 +1,147 @@
+#cloud-config
+# Open Software Factory — Self-Hosted Headscale Control Plane (Gray-Cloud DNS Only)
+# SECURITY INVARIANT: Never embed Cloudflare R2 credentials in cloud-init user_data.
+# Stream R2 credentials post-boot into /etc/litestream.env (0600 root:root).
+
+hostname: osf-headscale
+preserve_hostname: false
+manage_etc_hosts: true
+
+users:
+  - name: osf-admin
+    gecos: "OSF Headscale Admin"
+    shell: /bin/bash
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - ${operator_ssh_public_key}
+
+package_update: true
+package_upgrade: true
+packages:
+  - ca-certificates
+  - curl
+  - debian-archive-keyring
+  - debian-keyring
+  - gnupg
+  - jq
+  - sudo
+  - ufw
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/99-osf-hardening.conf
+    permissions: "0644"
+    owner: root:root
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      AllowUsers osf-admin
+      X11Forwarding no
+
+  - path: /etc/headscale/config.yaml
+    permissions: "0644"
+    owner: root:root
+    content: |
+      server_url: https://${server_domain}
+      listen_addr: 127.0.0.1:8080
+      metrics_listen_addr: 127.0.0.1:9090
+      grpc_listen_addr: 127.0.0.1:50443
+      grpc_allow_insecure: false
+      noise:
+        private_key_path: /var/lib/headscale/noise_private.key
+      prefixes:
+        v4: 100.64.0.0/10
+        v6: fd7a:115c:a1e0::/48
+      derp:
+        urls:
+          - https://controlplane.tailscale.com/derpmap/default
+        auto_update_enabled: true
+        update_frequency: 24h
+      database:
+        type: sqlite
+        sqlite:
+          path: /var/lib/headscale/db.sqlite
+      dns:
+        magic_dns: true
+        base_domain: osf.internal
+      policy:
+        mode: file
+        path: /etc/headscale/acl.hujson
+
+  - path: /etc/headscale/acl.hujson
+    encoding: b64
+    permissions: "0644"
+    owner: root:root
+    content: ${acl_hujson_b64}
+
+  - path: /etc/caddy/Caddyfile
+    permissions: "0644"
+    owner: root:root
+    content: |
+      ${server_domain} {
+        reverse_proxy 127.0.0.1:8080
+      }
+
+  - path: /etc/litestream.yml
+    permissions: "0600"
+    owner: root:root
+    content: |
+      dbs:
+        - path: /var/lib/headscale/db.sqlite
+          replicas:
+            - type: s3
+              bucket: ${r2_bucket}
+              path: headscale/db.sqlite
+              endpoint: ${r2_endpoint}
+              force-path-style: true
+
+  - path: /etc/systemd/system/litestream.service
+    permissions: "0644"
+    owner: root:root
+    content: |
+      [Unit]
+      Description=Litestream SQLite Backup for Headscale
+      After=network-online.target headscale.service
+      Wants=network-online.target
+
+      [Service]
+      Type=simple
+      EnvironmentFile=-/etc/litestream.env
+      ExecStart=/usr/local/bin/litestream replicate -config /etc/litestream.yml
+      Restart=always
+      RestartSec=5
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - install -d -m 0750 -o headscale -g headscale /var/lib/headscale || true
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow 22/tcp
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - ufw --force enable
+  - systemctl reload ssh || systemctl restart ssh
+
+  # Install Caddy (auto-TLS + native TS2021 Upgrade passthrough)
+  - |
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
+    apt-get update && apt-get install -y caddy
+
+  # Install Headscale
+  - |
+    curl -fsSL -o /tmp/headscale.deb "https://github.com/juanfont/headscale/releases/download/v${headscale_version}/headscale_${headscale_version}_linux_${arch}.deb"
+    dpkg -i /tmp/headscale.deb
+    rm -f /tmp/headscale.deb
+    chown -R headscale:headscale /var/lib/headscale
+    systemctl enable --now headscale caddy
+
+  # Install Litestream (enabled once /etc/litestream.env with R2 creds is provisioned)
+  - |
+    curl -fsSL -o /tmp/litestream.tar.gz "https://github.com/benbjohnson/litestream/releases/download/v${litestream_version}/litestream-v${litestream_version}-linux-${arch}.tar.gz"
+    tar xzf /tmp/litestream.tar.gz -C /usr/local/bin litestream
+    chmod 0755 /usr/local/bin/litestream
+    rm -f /tmp/litestream.tar.gz

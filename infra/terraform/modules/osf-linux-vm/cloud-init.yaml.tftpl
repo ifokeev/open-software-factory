@@ -1,0 +1,160 @@
+#cloud-config
+# Open Software Factory — Hardened Ubuntu 24.04 LTS Runtime Blueprint
+# SECURITY INVARIANT: Never embed OP_SERVICE_ACCOUNT_TOKEN or GitHub App private keys here.
+# Per-runtime credentials are streamed post-boot by `osf runtime bootstrap <name>`.
+
+hostname: ${runtime_name}
+preserve_hostname: false
+manage_etc_hosts: true
+
+users:
+  - name: osf-admin
+    gecos: "OSF Bootstrap Admin"
+    shell: /bin/bash
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - ${operator_ssh_public_key}
+
+  - name: osf-broker
+    gecos: "OSF Runner & Secret Broker"
+    shell: /usr/sbin/nologin
+    system: false
+    create_home: true
+    home: /home/osf-broker
+
+  - name: osf-agent
+    gecos: "OSF Unprivileged Coding Agent"
+    shell: /usr/sbin/nologin
+    system: false
+    create_home: true
+    home: /home/osf-agent
+
+package_update: true
+package_upgrade: true
+packages:
+  - apt-transport-https
+  - ca-certificates
+  - curl
+  - git
+  - gnupg
+  - jq
+  - sudo
+  - ufw
+  - unzip
+
+write_files:
+  - path: /etc/sudoers.d/osf-broker
+    permissions: "0440"
+    owner: root:root
+    content: |
+      # Allow osf-broker ONLY to drop privileges to osf-agent via osf-run --agent-exec.
+      # NEVER grant osf-broker root privileges.
+      osf-broker ALL=(osf-agent:osf-agent) NOPASSWD: /usr/local/bin/osf-run --agent-exec *
+
+  - path: /etc/ssh/sshd_config.d/99-osf-hardening.conf
+    permissions: "0644"
+    owner: root:root
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      AllowUsers osf-admin
+      X11Forwarding no
+
+  - path: /etc/systemd/system/osf-runner.service
+    permissions: "0644"
+    owner: root:root
+    content: |
+      [Unit]
+      Description=Open Software Factory Ephemeral GitHub Runner
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=simple
+      User=osf-broker
+      Group=osf-broker
+      WorkingDirectory=/opt/actions-runner
+      EnvironmentFile=-/etc/osf/env
+      ExecStart=/opt/actions-runner/run.sh
+      Restart=always
+      RestartSec=5
+      NoNewPrivileges=no
+      ProtectSystem=strict
+      ReadWritePaths=/opt/actions-runner /var/lib/osf/work /tmp
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - install -d -m 0755 -o root -g root /etc/osf
+  - install -d -m 0750 -o osf-broker -g osf-broker /opt/actions-runner
+  - install -d -m 0775 -o osf-broker -g osf-agent /var/lib/osf/work
+  - install -d -m 0700 -o osf-agent -g osf-agent /home/osf-agent/.codex
+
+  # Configure deny-all inbound UFW firewall
+  - ufw default deny incoming
+  - ufw default allow outgoing
+%{ if allow_public_ssh ~}
+  - ufw allow 22/tcp
+%{ endif ~}
+%{ if enable_mesh ~}
+  - ufw allow in on tailscale0 to any port 22 proto tcp
+%{ endif ~}
+  - ufw --force enable
+  - systemctl reload ssh || systemctl restart ssh
+
+  # Install GitHub CLI (gh)
+  - |
+    curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg
+    chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list
+    apt-get update && apt-get install -y gh
+
+  # Install 1Password CLI (op)
+  - |
+    curl -sS https://downloads.1password.com/linux/keys/1password.asc | gpg --dearmor --output /usr/share/keyrings/1password-archive-keyring.gpg
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/1password-archive-keyring.gpg] https://downloads.1password.com/linux/debian/$(dpkg --print-architecture) stable main" > /etc/apt/sources.list.d/1password.list
+    apt-get update && apt-get install -y 1password-cli
+
+  # Install Node.js 22 LTS + @openai/codex CLI
+  - |
+    curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+    apt-get install -y nodejs
+    npm install -g @openai/codex
+
+  # Install GitHub actions/runner
+  - |
+    curl -fsSL -o /tmp/actions-runner.tar.gz "https://github.com/actions/runner/releases/download/v${runner_version}/actions-runner-linux-${runner_arch}-${runner_version}.tar.gz"
+    tar xzf /tmp/actions-runner.tar.gz -C /opt/actions-runner
+    chown -R osf-broker:osf-broker /opt/actions-runner
+    rm -f /tmp/actions-runner.tar.gz
+    /opt/actions-runner/bin/installdependencies.sh || true
+
+  # Install static osf-run binary (when release artifact is published)
+  - |
+    if [ "${osf_version}" = "latest" ]; then
+      BIN_URL="${osf_release_base_url}/latest/download/osf-run-linux-${go_arch}"
+    else
+      BIN_URL="${osf_release_base_url}/download/${osf_version}/osf-run-linux-${go_arch}"
+    fi
+    if curl -fsSL -o /usr/local/bin/osf-run "$BIN_URL"; then
+      chmod 0755 /usr/local/bin/osf-run
+    fi
+
+%{ if enable_mesh ~}
+  # Join WireGuard management overlay (Tailscale Free or Headscale) via single-use tag-locked key
+  - |
+    curl -fsSL https://tailscale.com/install.sh | sh
+    TS_ARGS="--hostname=${runtime_name} --advertise-tags=tag:osf-runtime"
+%{ if mesh_control_url != "" ~}
+    TS_ARGS="$TS_ARGS --login-server=${mesh_control_url}"
+%{ endif ~}
+%{ if enable_tailscale_ssh ~}
+    TS_ARGS="$TS_ARGS --ssh"
+%{ endif ~}
+%{ if mesh_preauth_key != "" ~}
+    tailscale up $TS_ARGS --authkey="${mesh_preauth_key}"
+%{ endif ~}
+%{ endif ~}
