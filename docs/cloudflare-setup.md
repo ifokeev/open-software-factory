@@ -1,65 +1,108 @@
-# Cloudflare Ingress Bridge Setup (`open-software-factory`)
+# Cloudflare Ingress Setup
 
-The Cloudflare Ingress Bridge (`cloudflare-ingress/`) runs **one Worker + one SQLite Durable Object (`IngressGuardDO`) + one Cron Trigger** using the `cf` CLI (`cloudflare.config.ts`). It has **zero access** to 1Password, OpenAI/Codex credentials, or target repository contents.
+Deploy `cloudflare-ingress/`—a single Cloudflare Worker + SQLite `IngressGuardDO` Durable Object + 1-minute UTC Cron Trigger—using the official `cf` CLI (`cloudflare.config.ts`). The Worker holds **zero** vault tokens, coding CLI credentials, or target repository contents.
 
----
+## Prerequisites
 
-## 1. Create the Least-Privilege GitHub Dispatch Credential
+- **Node.js 22+** and `npm`
+- **Cloudflare account** with Workers enabled and a domain or `workers.dev` subdomain
+- **Your compiled `manifest.json`** from `osf compile`
+- **Private control repository** configured per [GitHub Control Plane Setup](./github-setup.md)
 
-1. Create a fine-grained Personal Access Token (or GitHub App) scoped strictly to your **single private control repository** (`myorg/my-factory`):
+## 1. Create the Least-Privilege Dispatch Credential
+
+1. Create a fine-grained Personal Access Token (or minimal App token) restricted to your **single private control repository** (`myorg/my-factory`):
    - **Repository access:** `Only select repositories` → `myorg/my-factory`
    - **Repository permissions:**
-     - **Actions:** `Read and write` (required to call `workflow_dispatch`)
-     - **Contents / Pull requests / Issues / Workflows / Administration:** `No access`
-2. Store this token as `GITHUB_DISPATCH_TOKEN` on the Cloudflare Worker.
+     - **Actions:** `Read and write` (required to trigger `workflow_dispatch`)
+     - **Contents, Pull requests, Issues, Workflows, Administration:** `No access`
+2. Keep this value ready for `GITHUB_DISPATCH_TOKEN` below.
 
----
+## 2. Configure, Compile, and Deploy with `cf`
 
-## 2. Create the Cloudflare API Token & Deploy
-
-1. In the Cloudflare dashboard, create an API token with **Edit Cloudflare Workers** permissions scoped to your account.
-2. Update `CONTROL_REPO` in `cloudflare-ingress/cloudflare.config.ts` to match your private factory repo (`"myorg/my-factory"`).
-3. Compile your factory manifest and deploy:
+1. Set `CONTROL_REPO` in `cloudflare-ingress/cloudflare.config.ts` to your private factory repository (`"myorg/my-factory"`).
+2. Compile your factory manifest, typecheck, and run unit tests:
 
 ```bash
 osf compile /path/to/my-factory --out cloudflare-ingress/src/manifest.json
 cd cloudflare-ingress
-npm install
+npm ci
 npm run typecheck
 npm test
-
-# Interactive login or set CLOUDFLARE_API_TOKEN:
-npx cf auth login
-npx cf deploy
 ```
 
-4. Provision the two runtime secrets on the Worker:
+3. Authenticate with Cloudflare and create a temporary `0600` JSON secrets file for the two runtime bindings declared in `cloudflare.config.ts`:
 
 ```bash
-# Random 32-byte hex webhook secret shared with your GitHub App
-openssl rand -hex 32 | npx wrangler secret put GITHUB_WEBHOOK_SECRET --name open-software-factory-ingress
+# Authenticate interactively (or export CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID)
+npx cf auth login
 
-# Fine-grained actions:write-only token for myorg/my-factory
-npx wrangler secret put GITHUB_DISPATCH_TOKEN --name open-software-factory-ingress
+umask 077
+cat > /tmp/osf-ingress-secrets.json <<EOF
+{
+  "GITHUB_WEBHOOK_SECRET": "$(openssl rand -hex 32)",
+  "GITHUB_DISPATCH_TOKEN": "<fine-grained-actions-write-token>"
+}
+EOF
+
+# Deploy the Worker, SQLite IngressGuardDO, and Cron Trigger with its secrets
+npx cf deploy --secrets-file /tmp/osf-ingress-secrets.json
+rm -f /tmp/osf-ingress-secrets.json
 ```
 
-*(Alternatively, pass `--secrets-file` to `cf deploy` as documented in `cf deploy --help`.)*
+> [!NOTE]
+> Copy the `GITHUB_WEBHOOK_SECRET` value before deleting `/tmp/osf-ingress-secrets.json`—you will paste it into your GitHub App webhook settings in the next step.
 
----
+To rotate a single secret later without redeploying the entire config:
 
-## 3. Wire the GitHub App Webhook & WAF
+```bash
+npx cf workers secrets update GITHUB_WEBHOOK_SECRET \
+  --worker open-software-factory-ingress \
+  --type secret_text \
+  --text "<new-webhook-secret>"
+```
+
+## 3. Wire the GitHub App Webhook & Optional WAF
 
 1. In your Target-Repo GitHub App settings:
    - **Webhook URL:** `https://<your-worker-route>/webhooks/github`
-   - **Webhook secret:** the `GITHUB_WEBHOOK_SECRET` generated above
+   - **Webhook secret:** `GITHUB_WEBHOOK_SECRET` provisioned above
    - **Subscribe to events:** `Issues`, `Issue comment`, `Pull request review`, `Push`
-2. *(Recommended)* Put the Worker behind a custom domain (`hooks.<yourdomain>`) and add a Cloudflare WAF custom rule limiting `POST /webhooks/github` to GitHub's published webhook IP ranges + rate limiting.
+2. *(Recommended)* Route the Worker behind a custom domain (`hooks.<yourdomain>`) and add a Cloudflare WAF custom rule restricting `POST /webhooks/github` to GitHub's published webhook IP ranges plus rate limiting.
 
----
-
-## 4. Enable Automatic Sync on Push to `main`
+## 4. Automate Deploys on Signed Pushes to `main`
 
 In your private `myorg/my-factory` repository:
-1. Create a GitHub Environment named `cloudflare-ingress`.
-2. Add Environment secret `CLOUDFLARE_API_TOKEN` and Environment variable `CLOUDFLARE_ACCOUNT_ID`.
-3. Every signed push to `main` touching `factory.yaml` or `automations/*.md` runs `.github/workflows/deploy-ingress.yml`, compiling `manifest.json` and deploying atomically via `cf deploy`.
+
+1. Create a GitHub Environment named `cloudflare-ingress` (optionally add **Required reviewers**).
+2. Add Environment secret `CLOUDFLARE_API_TOKEN` (with **Edit Cloudflare Workers** permission) and Environment variable `CLOUDFLARE_ACCOUNT_ID`.
+3. Every push to `main` modifying `factory.yaml`, `runtimes/*.yaml`, `automations/*.md`, or `cloudflare-ingress/**` runs `.github/workflows/deploy-ingress.yml`, compiling `manifest.json` and running `npx cf deploy`.
+
+## Verify
+
+Check the health endpoint on your deployed Worker route:
+
+```bash
+curl -fsS https://<your-worker-route>/healthz
+```
+
+Expected response:
+
+```json
+{
+  "ok": true,
+  "schemaVersion": "osfs/0.1",
+  "factoryName": "my-factory",
+  "routes": 1,
+  "cronJobs": 0
+}
+```
+
+Next, label a test issue on a target repository (`autopilot`) and inspect **GitHub App → Advanced → Recent Deliveries** for a `202` response (`{"status":"dispatched",...}`).
+
+## Troubleshooting
+
+- **`401 Invalid webhook signature`:** Confirm `GITHUB_WEBHOOK_SECRET` on the Worker matches the secret configured on your GitHub App without trailing whitespace.
+- **`200 {"status":"ignored","reason":"actor_not_allowed"}`:** Your numeric GitHub user ID is missing from `github.allowedActorIds` in `factory.yaml` / compiled `manifest.json`.
+- **`200 {"status":"ignored","reason":"external_fork"}`:** Pull request review webhooks from forked repositories are intentionally blocked before dispatch.
+- **`200 {"status":"ignored","reason":"duplicate"}` or `429 rate_limited`:** `IngressGuardDO` deduplicated a repeated `X-GitHub-Delivery` ID or the project exceeded `RATE_LIMIT_MAX_PER_HOUR` (default `60`).

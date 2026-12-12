@@ -1,43 +1,60 @@
-# GitHub Control Plane Setup (`open-software-factory`)
+# GitHub Control Plane Setup
 
-This guide walks through configuring the **GitHub Control Plane** for your private factory repository (e.g., `myorg/my-factory`).
+Configure your private factory repository, a scoped Target-Repo GitHub App with no long-lived PATs in GitHub Secrets, target repository protections, and optional human approval gates.
 
----
+## Prerequisites
 
-## 1. Create & Harden Your Private Control Repository
+- `osf` CLI built locally (`make build`)
+- `gh` CLI authenticated to your GitHub account (or browser access to GitHub Settings)
+- A configured secret provider vault for the GitHub App private key (examples below use 1Password)
 
-1. Initialize your private factory repo using `osf init my-factory` and push it to a **private** GitHub repository (`myorg/my-factory`).
-2. Under **Settings → Branches / Rulesets**, add a branch ruleset protecting `main`:
-   - **Require signed commits** (SSH or GPG commit signing).
-   - **Require pull request before merging** (and enable status check `Validate Factory Spec`).
-   - **Block force pushes and branch deletions.**
-3. Under **Settings → Actions → General**:
-   - Set **Workflow permissions** to **Read repository contents and packages permissions** (least privilege).
-   - Never expose org-wide self-hosted runners; register runners **exclusively** to `myorg/my-factory`.
+## 1. Create and Harden Your Private Control Repository
 
----
+1. Scaffold a factory repository locally and initialize Git:
 
-## 2. Create the Target-Repo GitHub App (Zero GitHub Secrets)
+   ```bash
+   ./bin/osf init my-factory
+   cd my-factory
+   git init -b main
+   ```
 
-Instead of storing a long-lived Personal Access Token in GitHub Secrets, create a private GitHub App whose private key lives **only in 1Password**:
+2. Push it to a **private** GitHub repository (for example `myorg/my-factory`).
+3. Under **Settings → Rules → Rulesets**, create a ruleset protecting `main`:
+   - Enable **Require signed commits** (SSH or GPG commit signing).
+   - Enable **Require a pull request before merging** and require the `Validate Factory Spec` status check.
+   - Enable **Block deletions** and block force pushes.
+4. Under **Settings → Actions → General**:
+   - Set **Workflow permissions** to **Read repository contents and packages permissions**.
+   - Never register organization-wide self-hosted runners; bind runners strictly to `myorg/my-factory`.
+
+## 2. Create the Target-Repo GitHub App
+
+Instead of storing a long-lived Personal Access Token in GitHub Secrets, create a private GitHub App whose private key stays in 1Password (or another [secret provider](./spec-reference.md#secret-providers)):
 
 1. Go to **GitHub Settings → Developer settings → GitHub Apps → New GitHub App**:
-   - **Name:** `my-factory-worker` (private, *Only on this account*).
+   - **Name:** `my-factory-worker`
+   - **Where can this GitHub App be installed?** Select **Only on this account**.
    - **Repository permissions:**
      - **Contents:** `Read & write`
      - **Pull requests:** `Read & write`
      - **Issues:** `Read & write`
-     - **Metadata:** `Read-only` (auto-selected)
-     - **Explicitly leave Workflows, Actions, and Administration as `No access`.**
-2. Generate a private key (`.pem`) and store it inside a dedicated 1Password vault named `factory-github-app` (e.g., item `app`, field `private-key`).
-3. Install the App **only on the specific target repositories** listed in `factory.yaml`.
-4. Reference it in `factory.yaml`:
+     - **Metadata:** `Read-only` (selected automatically)
+
+> [!IMPORTANT]
+> Leave **Workflows**, **Actions**, and **Administration** set to **No access** on the Target-Repo GitHub App.
+
+2. Generate a private key (`.pem`) and store it in a dedicated 1Password vault such as `factory-github-app` (for example item `app`, field `private-key`).
+3. Install the App **only on the specific target repositories** declared in `factory.yaml`.
+4. Look up your numeric GitHub user ID and update `factory.yaml`:
+
+> [!TIP]
+> Run `gh api user --jq .id` to retrieve your numeric `allowedActorIds` value.
 
 ```yaml
 github:
   appId: "123456"
   appPrivateKeyRef: "op-gh-app://app/private-key"
-  allowedActorIds: [2017148]   # `gh api user --jq .id`
+  allowedActorIds: [2017148]
   branchPrefix: "factory/"
   draftPrOnly: true
 
@@ -47,43 +64,38 @@ secretProviders:
     vault: "factory-github-app"
 ```
 
-At runtime, `osf-broker` fetches the `.pem` from `op-gh-app`, mints a **1-hour token scoped to that single repository**, clones into an isolated directory, drops privileges to `osf-agent` (**without** passing the GitHub token to `codex`), verifies the diff touches zero `.github/workflows/**` files, pushes a `factory/*` branch, and opens a **Draft PR**.
+At execution time, `osf-broker` fetches the `.pem` from `op-gh-app`, mints a **1-hour token scoped to that single repository**, clones into an isolated directory under `workdirRoot`, drops privileges to `osf-agent` without passing the GitHub token to the coding CLI, verifies zero `.github/workflows/**` changes, pushes a `factory/*` branch, and opens a Draft PR.
 
----
+## 3. Protect Target Product Repositories
 
-## 3. Target Repository Branch Rulesets
+On every target repository (`myorg/my-app`), add a branch ruleset on `main`:
 
-On every target product repository (`myorg/my-app`), configure a branch ruleset protecting `main`:
-- Restrict pushes to `main` and require pull requests + CI checks before merge.
-- Enable **Restrict updates / deletions** so a human maintainer always reviews and merges Draft PRs opened by `my-factory-worker`.
+- Require pull requests and CI checks before merging to `main`.
+- Restrict direct pushes and deletions so a human maintainer always reviews and merges Draft PRs created by the App.
 
----
+## 4. Configure Optional Human Approval Gates
 
-## 4. Optional Human Approval Gates (GitHub Environments)
-
-1. In `myorg/my-factory`, open **Settings → Environments → New environment** (e.g., `production-gate`).
-2. Enable **Required reviewers** and add your GitHub account(s).
-3. Reference it in any automation's frontmatter:
+1. In `myorg/my-factory`, open **Settings → Environments → New environment** (for example `production-gate`).
+2. Enable **Required reviewers** and add the operators authorized to approve runs.
+3. Reference the environment in any automation's YAML frontmatter:
 
 ```yaml
 approvalEnvironment: production-gate
 ```
 
-When triggered, `factory-dispatch.yml` runs the `plan` job, pauses in `approve` until you click **Approve and deploy** in GitHub UI or GitHub Mobile, and only then dispatches to your self-hosted VM runner.
+When triggered, `.github/workflows/factory-dispatch.yml` runs the `plan` job, pauses in `approve` until an authorized reviewer clicks **Approve and deploy** in GitHub UI or GitHub Mobile, and only then dispatches `execute` to the self-hosted runner VM.
 
----
+## 5. Commission a Runner VM
 
-## 5. Commission Your Isolated Runner VM
+Provision and register your local or remote VM with `osf runtime bootstrap`. Follow [Runtimes & VM Provisioning](./runtimes.md) for full local and Terraform steps.
 
-Run `osf runtime bootstrap <runtime>` from your laptop (see [infra/terraform/examples/local-vm/README.md](../infra/terraform/examples/local-vm/README.md) or [infra/terraform/examples/hetzner/README.md](../infra/terraform/examples/hetzner/README.md)):
+## Verify
 
-```bash
-export OP_SA_TOKEN="<per-runtime-1password-sa-token>"
-export RUNNER_REG_TOKEN="$(gh api -X POST repos/myorg/my-factory/actions/runners/registration-token --jq .token)"
+1. Open a signed pull request in `myorg/my-factory` changing an automation prompt and confirm `.github/workflows/validate-factory.yml` passes `osf validate .` and `osf compile .`.
+2. In **Actions → Open Software Factory Dispatch → Run workflow**, trigger `fix-issue` manually with `triggerType: manual` and confirm the `plan` job resolves your runtime labels and dispatches to the VM.
 
-osf runtime bootstrap local \
-  --factory-dir ./my-factory \
-  --control-repo myorg/my-factory \
-  --op-token-env OP_SA_TOKEN \
-  --runner-token-env RUNNER_REG_TOKEN
-```
+## Troubleshooting
+
+- **Commit signature check fails (`--verify-commit-sig`):** Ensure your local `git config user.signingkey` and `gpg.format` match the ruleset and that GitHub recognizes the signing key on your account.
+- **Dispatch rejected for actor:** Check that `github.allowedActorIds` contains your numeric GitHub user ID (not username string) and re-run `osf runtime bootstrap` to sync `/etc/osf/runner-policy.yaml`.
+- **Token minting fails (`404` or `422`):** Confirm the Target-Repo GitHub App is installed on that specific repository under **Settings → Integrations → GitHub Apps**.
