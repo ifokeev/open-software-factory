@@ -4,7 +4,7 @@ Configure your private factory repository, a scoped Target-Repo GitHub App with 
 
 ## Prerequisites
 
-- `osf` CLI built locally (`make build`)
+- `osf` CLI installed ([Installation](../README.md#installation))
 - `gh` CLI authenticated to your GitHub account (or browser access to GitHub Settings)
 - A configured secret provider vault for the GitHub App private key (examples below use 1Password)
 
@@ -13,7 +13,7 @@ Configure your private factory repository, a scoped Target-Repo GitHub App with 
 1. Scaffold a factory repository locally and initialize Git:
 
    ```bash
-   ./bin/osf init my-factory
+   osf init my-factory
    cd my-factory
    git init -b main
    ```

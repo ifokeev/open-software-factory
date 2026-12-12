@@ -4,7 +4,7 @@ Commission isolated Ubuntu 24.04 LTS worker VMs locally on macOS (OrbStack or Li
 
 ## Prerequisites
 
-- The `osf` and `osf-run` binaries (`make build-all` for cross-compiled Linux binaries)
+- `osf` and `osf-run` binaries installed locally ([Installation](../README.md#installation), or `make build-all` for cross-compiled Linux binaries)
 - Your initialized factory repository (for example `./my-factory`)
 - A dedicated 1Password Service Account token (or credentials for your configured [secret provider](./spec-reference.md#secret-providers))
 - A GitHub Actions self-hosted runner registration token scoped to your private control repository
@@ -36,9 +36,12 @@ orb -m local sudo bash -c '
   install -d -m 0700 -o osf-agent -g osf-agent /home/osf-agent/.codex
 '
 
-# Install Linux binaries compiled with `make build-all`
-orb -m local sudo install -m 0755 ./bin/osf-run-linux-arm64 /usr/local/bin/osf-run
-orb -m local sudo install -m 0755 ./bin/osf-linux-arm64 /usr/local/bin/osf
+# Install Linux osf-run & osf inside the VM from GitHub Releases:
+orb -m local bash -c 'curl -fsSL https://raw.githubusercontent.com/ifokeev/open-software-factory/main/scripts/install.sh | OSF_INSTALL_DIR=/usr/local/bin sudo -E sh'
+
+# Or copy locally cross-compiled binaries (`make build-all`) into the VM:
+# orb -m local sudo install -m 0755 ./bin/osf-run-linux-arm64 /usr/local/bin/osf-run
+# orb -m local sudo install -m 0755 ./bin/osf-linux-arm64 /usr/local/bin/osf
 ```
 
 ### Using Lima

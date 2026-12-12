@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	osf "github.com/open-software-factory/open-software-factory"
+	osf "github.com/ifokeev/open-software-factory"
 )
 
 // Init writes the embedded starter factory template into targetDir.

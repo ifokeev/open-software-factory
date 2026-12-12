@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/open-software-factory/open-software-factory/internal/bootstrap"
-	"github.com/open-software-factory/open-software-factory/internal/scaffold"
-	"github.com/open-software-factory/open-software-factory/internal/spec"
+	"github.com/ifokeev/open-software-factory/internal/bootstrap"
+	"github.com/ifokeev/open-software-factory/internal/scaffold"
+	"github.com/ifokeev/open-software-factory/internal/spec"
 )
 
 var version = "dev"

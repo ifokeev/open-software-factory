@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/open-software-factory/open-software-factory/internal/policy"
-	"github.com/open-software-factory/open-software-factory/internal/secrets"
+	"github.com/ifokeev/open-software-factory/internal/policy"
+	"github.com/ifokeev/open-software-factory/internal/secrets"
 )
 
 // CodexAdapter implements HarnessAdapter for OpenAI's `codex` CLI (`codex exec`).

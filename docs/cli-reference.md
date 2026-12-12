@@ -1,6 +1,6 @@
 # CLI Reference
 
-Open Software Factory ships two static Go binaries (`CGO_ENABLED=0`): `osf` for operators and CI workflows, and `osf-run` for the VM broker and privilege-dropped child execution.
+Open Software Factory ships two static Go binaries (`CGO_ENABLED=0`): `osf` for operators and CI workflows, and `osf-run` for the VM broker and privilege-dropped child execution. See [Installation](../README.md#installation) for release downloads and `go install`.
 
 ## `osf`
 

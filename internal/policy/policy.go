@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/open-software-factory/open-software-factory/internal/spec"
+	"github.com/ifokeev/open-software-factory/internal/spec"
 	"gopkg.in/yaml.v3"
 )
 

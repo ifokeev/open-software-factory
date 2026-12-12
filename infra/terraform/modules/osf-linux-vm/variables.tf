@@ -26,7 +26,7 @@ variable "osf_version" {
 
 variable "osf_release_base_url" {
   type        = string
-  default     = "https://github.com/open-software-factory/open-software-factory/releases"
+  default     = "https://github.com/ifokeev/open-software-factory/releases"
   description = "Base URL for downloading osf / osf-run static Go binaries."
 }
 

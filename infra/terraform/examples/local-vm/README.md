@@ -20,9 +20,10 @@ orb -m local sudo bash -c '
   install -d -m 0700 -o osf-agent -g osf-agent /home/osf-agent/.codex
 '
 
-# Copy locally built linux/arm64 binaries into the VM:
-orb -m local sudo install -m 0755 ./bin/osf-run-linux-arm64 /usr/local/bin/osf-run
-orb -m local sudo install -m 0755 ./bin/osf-linux-arm64 /usr/local/bin/osf
+# Install released Linux binaries inside the VM (or build locally with `make build-all`):
+orb -m local bash -c 'curl -fsSL https://raw.githubusercontent.com/ifokeev/open-software-factory/main/scripts/install.sh | OSF_INSTALL_DIR=/usr/local/bin sudo -E sh'
+# orb -m local sudo install -m 0755 ./bin/osf-run-linux-arm64 /usr/local/bin/osf-run
+# orb -m local sudo install -m 0755 ./bin/osf-linux-arm64 /usr/local/bin/osf
 
 # Commission with osf runtime bootstrap:
 osf runtime bootstrap local \

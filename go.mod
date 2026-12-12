@@ -1,4 +1,4 @@
-module github.com/open-software-factory/open-software-factory
+module github.com/ifokeev/open-software-factory
 
 go 1.24
 

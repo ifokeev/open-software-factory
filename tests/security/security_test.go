@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/open-software-factory/open-software-factory/internal/githubapp"
-	"github.com/open-software-factory/open-software-factory/internal/harness"
-	"github.com/open-software-factory/open-software-factory/internal/policy"
-	"github.com/open-software-factory/open-software-factory/internal/secrets"
-	"github.com/open-software-factory/open-software-factory/internal/spec"
+	"github.com/ifokeev/open-software-factory/internal/githubapp"
+	"github.com/ifokeev/open-software-factory/internal/harness"
+	"github.com/ifokeev/open-software-factory/internal/policy"
+	"github.com/ifokeev/open-software-factory/internal/secrets"
+	"github.com/ifokeev/open-software-factory/internal/spec"
 )
 
 func TestSecurity_SecretExfiltrationDrill(t *testing.T) {

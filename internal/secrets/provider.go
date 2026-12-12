@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/open-software-factory/open-software-factory/internal/spec"
+	"github.com/ifokeev/open-software-factory/internal/spec"
 )
 
 // SecretProvider resolves one `<provider-id>://<path>` secret reference within its config ceiling.

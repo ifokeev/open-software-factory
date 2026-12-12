@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/open-software-factory/open-software-factory/internal/policy"
-	"github.com/open-software-factory/open-software-factory/internal/spec"
+	"github.com/ifokeev/open-software-factory/internal/policy"
+	"github.com/ifokeev/open-software-factory/internal/spec"
 )
 
 // BootstrapOptions configures `osf runtime bootstrap`.

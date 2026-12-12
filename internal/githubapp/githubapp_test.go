@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/open-software-factory/open-software-factory/internal/spec"
+	"github.com/ifokeev/open-software-factory/internal/spec"
 )
 
 func generateTestKeyPEM(t *testing.T, pkcs8 bool) (*rsa.PrivateKey, []byte) {

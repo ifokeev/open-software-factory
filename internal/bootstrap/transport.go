@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/open-software-factory/open-software-factory/internal/spec"
+	"github.com/ifokeev/open-software-factory/internal/spec"
 )
 
 // Transport abstracts remote or local VM command execution (`ssh`, `orb`, `limactl`).

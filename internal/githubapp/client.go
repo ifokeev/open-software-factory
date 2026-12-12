@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/open-software-factory/open-software-factory/internal/spec"
+	"github.com/ifokeev/open-software-factory/internal/spec"
 )
 
 const DefaultAPIBaseURL = "https://api.github.com"

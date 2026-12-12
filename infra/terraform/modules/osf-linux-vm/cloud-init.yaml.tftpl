@@ -135,12 +135,15 @@ runcmd:
   # Install static osf-run binary (when release artifact is published)
   - |
     if [ "${osf_version}" = "latest" ]; then
-      BIN_URL="${osf_release_base_url}/latest/download/osf-run-linux-${go_arch}"
+      RELEASE_BASE="${osf_release_base_url}/latest/download"
     else
-      BIN_URL="${osf_release_base_url}/download/${osf_version}/osf-run-linux-${go_arch}"
+      RELEASE_BASE="${osf_release_base_url}/download/${osf_version}"
     fi
-    if curl -fsSL -o /usr/local/bin/osf-run "$BIN_URL"; then
-      chmod 0755 /usr/local/bin/osf-run
+    ASSET="osf-run-linux-${go_arch}"
+    if curl -fsSL -o "/tmp/$ASSET" "$RELEASE_BASE/$ASSET" && curl -fsSL -o /tmp/checksums.txt "$RELEASE_BASE/checksums.txt"; then
+      (cd /tmp && grep "  $ASSET$" checksums.txt | sha256sum -c -)
+      install -m 0755 "/tmp/$ASSET" /usr/local/bin/osf-run
+      rm -f "/tmp/$ASSET" /tmp/checksums.txt
     fi
 
 %{ if enable_mesh ~}

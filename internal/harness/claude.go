@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/open-software-factory/open-software-factory/internal/policy"
-	"github.com/open-software-factory/open-software-factory/internal/secrets"
+	"github.com/ifokeev/open-software-factory/internal/policy"
+	"github.com/ifokeev/open-software-factory/internal/secrets"
 )
 
 // ClaudeCodeAdapter implements HarnessAdapter for Anthropic's `claude` CLI (`claude -p`).

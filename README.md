@@ -56,35 +56,46 @@ Investigate the requested issue in `myorg/my-app`, implement a minimal verified 
 run all relevant tests and checks, and open a draft pull request on a `factory/*` branch.
 ```
 
+## Installation
+
+Install `osf` and `osf-run` from GitHub Releases (verifies `checksums.txt` SHA-256 automatically):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ifokeev/open-software-factory/main/scripts/install.sh | sh
+```
+
+Or install directly with Go (`1.24+`):
+
+```bash
+go install github.com/ifokeev/open-software-factory/cmd/osf@latest
+go install github.com/ifokeev/open-software-factory/cmd/osf-run@latest
+```
+
+> [!NOTE]
+> While the repository is private, unauthenticated `curl` and `go install` cannot fetch release assets. Run `./scripts/install.sh` from a clone (it falls back automatically to `gh release download` using your authenticated `gh` CLI) or run `make install` to build and install into `~/.local/bin`.
+
 ## Quick Start
 
 ### Prerequisites
 
-- **Go 1.24+** to build `osf` and `osf-run`
+- `osf` and `osf-run` installed on your `$PATH` (or **Go 1.24+** to build from source)
 - **Node.js 22+** *(only if deploying the Cloudflare Ingress Worker)*
 - **Terraform or OpenTofu** *(only if provisioning cloud VMs or Headscale via `infra/terraform/`)*
 
-### 1. Build and verify locally
-
-```bash
-make build
-make test-all
-```
-
-### 2. Scaffold, validate, and dry-run a factory
+### 1. Scaffold, validate, and dry-run locally
 
 ```bash
 # Scaffold a starter factory repository
-./bin/osf init my-factory
+osf init my-factory
 
 # Validate factory.yaml, runtimes/*.yaml, automations/*.md, and skills/*/SKILL.md
-./bin/osf validate my-factory
+osf validate my-factory
 
 # Compile deterministic routing & cron manifest for Cloudflare
-./bin/osf compile my-factory --out my-factory/manifest.json
+osf compile my-factory --out my-factory/manifest.json
 
 # Dry-run the broker execution plan locally
-./bin/osf-run \
+osf-run \
   --factory-dir my-factory \
   --automation fix-issue \
   --repo myorg/my-app \
@@ -92,7 +103,7 @@ make test-all
   --dry-run
 ```
 
-### 3. Roll out end-to-end
+### 2. Roll out end-to-end
 
 Once your local dry-run succeeds, follow the setup guides in order:
 
@@ -126,12 +137,18 @@ Full guides and schemas live in [docs/](./docs/README.md):
 | `template/` | Starter factory files embedded into the `osf` binary (`osf init`) |
 | `cloudflare-ingress/` | Cloudflare Worker + SQLite `IngressGuardDO` Durable Object (`cf` CLI + Vite) |
 | `infra/terraform/` | `osf-linux-vm` and `osf-headscale` modules plus `local-vm`, `hetzner`, and `headscale-hetzner` examples |
+| `scripts/` | Checksum-verifying POSIX installer (`install.sh`) |
+| `.github/workflows/` | CI and tagged GitHub Release automation (`v*`) |
 | `tests/security/` | Adversarial security test suite |
 
-Common development targets:
+Common development and release targets:
 
 ```bash
+make build          # Build static ./bin/osf and ./bin/osf-run for the host OS
+make install        # Build and install osf + osf-run into ~/.local/bin (override with PREFIX=...)
 make test-all       # Run go vet, Go race tests, Cloudflare Worker typecheck + tests, and Terraform checks
 make test-security  # Run the adversarial security suite in tests/security/
-make build-all      # Cross-compile static CGO_ENABLED=0 binaries (darwin/arm64, linux/arm64, linux/amd64)
+make build-all      # Cross-compile static CGO_ENABLED=0 binaries (darwin/linux, arm64/amd64)
 ```
+
+To publish a tagged release with prebuilt binaries and `checksums.txt`, push a `v*` tag (`git tag v0.1.0 && git push origin v0.1.0`); [.github/workflows/release.yml](./.github/workflows/release.yml) builds all four platforms and creates the GitHub Release.

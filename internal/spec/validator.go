@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	osf "github.com/open-software-factory/open-software-factory"
+	osf "github.com/ifokeev/open-software-factory"
 	"github.com/robfig/cron/v3"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
