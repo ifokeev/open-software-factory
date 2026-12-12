@@ -72,7 +72,7 @@ go install github.com/ifokeev/open-software-factory/cmd/osf-run@latest
 ```
 
 > [!NOTE]
-> While the repository is private, unauthenticated `curl` and `go install` cannot fetch release assets. Run `./scripts/install.sh` from a clone (it falls back automatically to `gh release download` using your authenticated `gh` CLI) or run `make install` to build and install into `~/.local/bin`.
+> While the repository is private, unauthenticated `curl` and `go install` cannot fetch release assets. Run `./scripts/install.sh` from a clone (it falls back automatically to `gh release download` using your authenticated `gh` CLI) or see [Building and Testing](./CONTRIBUTING.md#building-and-testing) to install from source via `make install`.
 
 ## Quick Start
 
@@ -127,28 +127,10 @@ Full guides and schemas live in [docs/](./docs/README.md):
 | **Reference** | [`osfs/0.1` Spec Reference](./docs/spec-reference.md) | Complete schema reference for `factory.yaml`, runtimes, automations, skills, and providers |
 | **Reference** | [CLI Reference](./docs/cli-reference.md) | Every subcommand and flag for `osf` and `osf-run` |
 
-## Repository Layout & Development
+## Security
 
-| Path | Description |
-| --- | --- |
-| `cmd/osf/`, `cmd/osf-run/` | Operator CLI (`osf`) and privilege-dropping runtime broker (`osf-run`) |
-| `internal/` | Core packages: `spec`, `policy`, `secrets`, `harness`, `bootstrap`, `scaffold`, `githubapp` |
-| `schemas/` | Canonical JSON Schema Draft 2020-12 definitions for `osfs/0.1` |
-| `template/` | Starter factory files embedded into the `osf` binary (`osf init`) |
-| `cloudflare-ingress/` | Cloudflare Worker + SQLite `IngressGuardDO` Durable Object (`cf` CLI + Vite) |
-| `infra/terraform/` | `osf-linux-vm` and `osf-headscale` modules plus `local-vm`, `hetzner`, and `headscale-hetzner` examples |
-| `scripts/` | Checksum-verifying POSIX installer (`install.sh`) |
-| `.github/workflows/` | CI and tagged GitHub Release automation (`v*`) |
-| `tests/security/` | Adversarial security test suite |
+See [Security Model](./docs/security.md) for trust boundaries, host-immutable runner policies, secret scrubbing, and how to run `make test-security`.
 
-Common development and release targets:
+## Contributing
 
-```bash
-make build          # Build static ./bin/osf and ./bin/osf-run for the host OS
-make install        # Build and install osf + osf-run into ~/.local/bin (override with PREFIX=...)
-make test-all       # Run go vet, Go race tests, Cloudflare Worker typecheck + tests, and Terraform checks
-make test-security  # Run the adversarial security suite in tests/security/
-make build-all      # Cross-compile static CGO_ENABLED=0 binaries (darwin/linux, arm64/amd64)
-```
-
-To publish a tagged release with prebuilt binaries and `checksums.txt`, push a `v*` tag (`git tag v0.1.0 && git push origin v0.1.0`); [.github/workflows/release.yml](./.github/workflows/release.yml) builds all four platforms and creates the GitHub Release.
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for local build instructions, test targets, repository layout, and release workflows.
