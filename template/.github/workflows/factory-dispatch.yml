@@ -1,4 +1,5 @@
 name: Open Software Factory Dispatch
+run-name: "${{ inputs.automationId }} · ${{ inputs.repo }}${{ inputs.itemNumber != '0' && inputs.itemNumber != '' && format(' #{0}', inputs.itemNumber) || '' }} (${{ inputs.triggerType }})"
 
 on:
   workflow_dispatch:

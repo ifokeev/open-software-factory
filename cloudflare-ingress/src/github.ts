@@ -1,5 +1,6 @@
 import type {
   Env,
+  GitHubWorkflowRunSummary,
   Manifest,
   ManifestRoute,
   NormalizedGitHubEvent,
@@ -164,4 +165,98 @@ export async function dispatchWorkflow(
     const errText = await resp.text().catch(() => "");
     throw new Error(`GitHub workflow_dispatch failed (${resp.status}): ${errText}`);
   }
+}
+
+const RUN_TITLE_RE = /^([^\s·]+)\s+·\s+([^\s(]+?)(?:\s+#(\d+))?\s+\((github|cron|manual)\)$/;
+
+export function parseWorkflowRunTitle(title: string): {
+  automationId?: string;
+  repo?: string;
+  itemNumber?: number;
+  triggerType?: string;
+} {
+  const m = RUN_TITLE_RE.exec(title.trim());
+  if (!m) {
+    return {};
+  }
+  return {
+    automationId: m[1],
+    repo: m[2],
+    itemNumber: m[3] ? Number(m[3]) : undefined,
+    triggerType: m[4],
+  };
+}
+
+interface RawWorkflowRun {
+  id?: number;
+  run_number?: number;
+  name?: string;
+  display_title?: string;
+  status?: string;
+  conclusion?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  run_started_at?: string;
+  html_url?: string;
+}
+
+export async function fetchRecentWorkflowRuns(
+  env: Pick<Env, "CONTROL_REPO" | "GITHUB_DISPATCH_TOKEN" | "GITHUB_API_URL">,
+  limit = 30,
+  fetchImpl: typeof fetch = fetch,
+): Promise<GitHubWorkflowRunSummary[]> {
+  const apiBase = (env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
+  const [owner, repoName] = env.CONTROL_REPO.split("/");
+  if (!owner || !repoName) {
+    throw new Error(`Invalid CONTROL_REPO "${env.CONTROL_REPO}"`);
+  }
+
+  const perPage = Math.max(1, Math.min(limit, 50));
+  const url = `${apiBase}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/actions/workflows/factory-dispatch.yml/runs?per_page=${perPage}`;
+  const resp = await fetchImpl(url, {
+    method: "GET",
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`,
+      "User-Agent": "open-software-factory-ingress/0.1",
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => "");
+    throw new Error(`GitHub workflow runs query failed (${resp.status}): ${errText}`);
+  }
+
+  const data = (await resp.json()) as { workflow_runs?: RawWorkflowRun[] };
+  const rawRuns = Array.isArray(data.workflow_runs) ? data.workflow_runs : [];
+
+  return rawRuns.map((r) => {
+    const title = (r.display_title || r.name || "").trim();
+    const parsed = parseWorkflowRunTitle(title);
+    const createdAt = r.created_at || "";
+    const updatedAt = r.updated_at || "";
+    const startMs = Date.parse(r.run_started_at || createdAt);
+    const endMs = Date.parse(updatedAt);
+    const durationSec =
+      Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+        ? Math.floor((endMs - startMs) / 1000)
+        : 0;
+
+    return {
+      id: Number(r.id ?? 0),
+      runNumber: Number(r.run_number ?? 0),
+      title,
+      automationId: parsed.automationId,
+      repo: parsed.repo,
+      itemNumber: parsed.itemNumber,
+      triggerType: parsed.triggerType,
+      status: r.status || "unknown",
+      conclusion: r.conclusion ?? null,
+      createdAt,
+      updatedAt,
+      durationSec,
+      htmlUrl: r.html_url || "",
+    };
+  });
 }

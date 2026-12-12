@@ -116,4 +116,4 @@ At run time, if the target repository contains `.agents/skills/<slug>`, `.codex/
 ## Host Policy (`/etc/osf/runner-policy.yaml`) & `manifest.json`
 
 - **Runner policy** ([runner-policy.schema.json](../schemas/runner-policy.schema.json)): Written by `osf runtime bootstrap` (`0644 root:root`) with `runtimeName`, optional `controlRepo`, `allowedRepos`, `allowedActorIds`, `allowedHarnesses`, `workdirRoot`, `branchPrefix`, `draftPrOnly`, and `specSha256`.
-- **Compiled manifest** ([manifest.schema.json](../schemas/manifest.schema.json)): Produced by `osf compile` with `schemaVersion`, `factoryName`, `allowedActorIds`, `routes`, and `cronJobs`. Contains zero secrets.
+- **Compiled manifest** ([manifest.schema.json](../schemas/manifest.schema.json)): Produced by `osf compile` with `schemaVersion`, `factoryName`, `allowedActorIds`, `routes`, `cronJobs`, and optional `automations` metadata (`id`, `enabled`, `project`, `repo`, `runtime`, `harness`, `concurrency`, `timeout`, optional `approvalEnvironment`, and `triggers`). Contains zero prompts or secrets.

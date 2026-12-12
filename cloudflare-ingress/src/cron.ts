@@ -1,3 +1,5 @@
+import type { ManifestCron, ScheduledRunItem } from "./types.js";
+
 function matchField(field: string, value: number, min: number, max: number, allow7As0 = false): boolean {
   const parts = field.split(",");
   for (const rawPart of parts) {
@@ -70,4 +72,42 @@ export function matchesCronUTC(expr: string, date: Date): boolean {
 
 export function utcMinuteKey(date: Date): string {
   return date.toISOString().slice(0, 16) + "Z";
+}
+
+/**
+ * Computes chronological upcoming UTC cron executions within [nextMinute, now + windowHours].
+ */
+export function upcomingCronRunsUTC(
+  cronJobs: ManifestCron[],
+  now: Date,
+  windowHours = 24,
+  maxItems = 100,
+): ScheduledRunItem[] {
+  if (cronJobs.length === 0 || windowHours <= 0 || maxItems <= 0) {
+    return [];
+  }
+
+  const startMs = Math.floor(now.getTime() / 60_000) * 60_000 + 60_000;
+  const totalMinutes = Math.floor(windowHours * 60);
+  const items: ScheduledRunItem[] = [];
+
+  for (let m = 0; m < totalMinutes && items.length < maxItems; m++) {
+    const candidate = new Date(startMs + m * 60_000);
+    for (const job of cronJobs) {
+      if (matchesCronUTC(job.cron, candidate)) {
+        items.push({
+          automationId: job.automationId,
+          project: job.project,
+          repo: job.repo,
+          runtime: job.runtime,
+          cron: job.cron,
+          scheduledAt: candidate.toISOString(),
+        });
+        if (items.length >= maxItems) {
+          break;
+        }
+      }
+    }
+  }
+  return items;
 }

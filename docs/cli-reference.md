@@ -43,6 +43,25 @@ osf compile [dir] [--out manifest.json]
 | `[dir]` | `.` | Factory repository root |
 | `--out` | `-` | Output file path (`-` writes to stdout) |
 
+### `osf status`
+
+Display a read-only operational overview of declared automations, upcoming UTC cron schedules, recent `factory-dispatch.yml` workflow runs (including last run per automation and approval waits), and optional live VM runner health.
+
+```bash
+osf status [dir] [flags]
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--factory-dir` | `.` | Path to factory repository root |
+| `--control-repo` | *(auto)* | Control GitHub repository (`owner/name`, auto-detected from `git remote get-url origin` when omitted) |
+| `--window` | `"24h"` | Upcoming UTC cron lookahead window (Go duration, e.g. `24h`, `48h`) |
+| `--limit` | `15` | Maximum recent GitHub Actions workflow runs to fetch |
+| `--check-runtimes` | `false` | Query registered VMs via `osf runtime status` for policy SHA-256 sync, runner service, and `codex` auth |
+| `--github-api-url` | `"https://api.github.com"` | GitHub REST API base URL |
+| `--no-github` | `false` | Skip GitHub Actions API queries (show local inventory + UTC schedule only) |
+| `--json` | `false` | Emit machine-readable JSON status report |
+
 ### `osf resolve-dispatch`
 
 Validate `workflow_dispatch` inputs against `factory.yaml`, verify actor and project/runtime bindings, and print a JSON execution plan (optionally writing step outputs for GitHub Actions).

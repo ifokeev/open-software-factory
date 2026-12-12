@@ -122,6 +122,96 @@
           }
         }
       }
+    },
+    "automations": {
+      "type": "array",
+      "description": "Metadata for all declared automations (enabled, disabled, manual-only). Contains zero prompts or secrets.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "enabled",
+          "project",
+          "repo",
+          "runtime",
+          "harness",
+          "concurrency",
+          "timeout",
+          "triggers"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "project": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[^/\\s]+/[^/\\s]+$"
+          },
+          "runtime": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "harness": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "concurrency": {
+            "type": "string",
+            "enum": [
+              "queue",
+              "cancel",
+              "ignore"
+            ]
+          },
+          "timeout": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "approvalEnvironment": {
+            "type": "string"
+          },
+          "triggers": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "cron",
+                    "github",
+                    "manual"
+                  ]
+                },
+                "cron": {
+                  "type": "string"
+                },
+                "event": {
+                  "type": "string",
+                  "enum": [
+                    "issue_labeled",
+                    "issue_comment_created",
+                    "pr_review_submitted",
+                    "push"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {

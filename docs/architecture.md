@@ -57,3 +57,10 @@ Each automation declares one concurrency policy in `automations/<name>.md`:
 | `ignore` | Ignore duplicate webhook deliveries tracked in `IngressGuardDO`. |
 
 When `approvalEnvironment` is set in an automation's frontmatter, `factory-dispatch.yml` runs the lightweight `plan` job (`osf resolve-dispatch`), pauses at the `approve` job until a reviewer approves in the GitHub UI or GitHub Mobile, and only then dispatches the `execute` job to the self-hosted VM runner.
+
+## Operational Visibility (CLI + Read-Only Dashboard)
+
+Because every automation dispatches through one workflow (`factory-dispatch.yml`) and cron triggers live in compiled `manifest.json`, Open Software Factory provides two strictly read-only observer views without creating a privileged backend API:
+
+- **`osf status`** summarizes all declared automations, computes the next 24-hour UTC cron schedule locally, queries `factory-dispatch.yml` runs using your existing `gh` credentials, and optionally inspects VM runtime health (`--check-runtimes`).
+- **Cloudflare Read-Only Dashboard** (`GET /` and `GET /api/overview` inside `cloudflare-ingress/`, off by default) gates browser and JSON access behind verified Cloudflare Access JWTs (`Cf-Access-Jwt-Assertion`), displaying automation state, 24h UTC schedule, recent runs, approval waits, and `IngressGuardDO` activity while linking directly to GitHub for approvals and logs.

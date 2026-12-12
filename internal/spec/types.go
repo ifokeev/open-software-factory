@@ -202,11 +202,26 @@ type RunnerPolicy struct {
 
 // Manifest is the compiled deterministic routing and cron schedule table for Cloudflare.
 type Manifest struct {
-	SchemaVersion   string          `json:"schemaVersion"`
-	FactoryName     string          `json:"factoryName"`
-	AllowedActorIds []int64         `json:"allowedActorIds"`
-	Routes          []ManifestRoute `json:"routes"`
-	CronJobs        []ManifestCron  `json:"cronJobs"`
+	SchemaVersion   string               `json:"schemaVersion"`
+	FactoryName     string               `json:"factoryName"`
+	AllowedActorIds []int64              `json:"allowedActorIds"`
+	Routes          []ManifestRoute      `json:"routes"`
+	CronJobs        []ManifestCron       `json:"cronJobs"`
+	Automations     []ManifestAutomation `json:"automations,omitempty"`
+}
+
+// ManifestAutomation captures non-secret inventory metadata for all declared automations.
+type ManifestAutomation struct {
+	ID                  string    `json:"id"`
+	Enabled             bool      `json:"enabled"`
+	Project             string    `json:"project"`
+	Repo                string    `json:"repo"`
+	Runtime             string    `json:"runtime"`
+	Harness             string    `json:"harness"`
+	Concurrency         string    `json:"concurrency"`
+	Timeout             string    `json:"timeout"`
+	ApprovalEnvironment string    `json:"approvalEnvironment,omitempty"`
+	Triggers            []Trigger `json:"triggers"`
 }
 
 // ManifestRoute maps one GitHub event trigger to an automation and runtime.

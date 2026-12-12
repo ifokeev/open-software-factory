@@ -93,6 +93,18 @@ Only touch files directly related to the task.
 
 func TestValidateAndCompileValidTree(t *testing.T) {
 	dir := makeValidTree(t)
+	writeFile(t, dir, "automations/paused-audit.md", `---
+enabled: false
+project: payments-api
+concurrency: ignore
+approvalEnvironment: prod-gate
+triggers:
+  - type: cron
+    cron: "0 4 * * *"
+---
+DO_NOT_LEAK_PROMPT
+`)
+
 	tree, err := ValidateDir(dir)
 	if err != nil {
 		t.Fatalf("expected valid tree, got error: %v", err)
@@ -110,6 +122,15 @@ func TestValidateAndCompileValidTree(t *testing.T) {
 	}
 	if len(manifest.CronJobs) != 1 || manifest.CronJobs[0].Cron != "0 3 * * 1" {
 		t.Fatalf("unexpected cronJobs: %+v", manifest.CronJobs)
+	}
+	if len(manifest.Automations) != 2 {
+		t.Fatalf("expected 2 manifest automations (enabled + disabled), got %d", len(manifest.Automations))
+	}
+	if manifest.Automations[0].ID != "fix-issue" || !manifest.Automations[0].Enabled || manifest.Automations[0].Harness != "codex" {
+		t.Fatalf("unexpected first manifest automation: %+v", manifest.Automations[0])
+	}
+	if manifest.Automations[1].ID != "paused-audit" || manifest.Automations[1].Enabled || manifest.Automations[1].ApprovalEnvironment != "prod-gate" {
+		t.Fatalf("unexpected disabled manifest automation: %+v", manifest.Automations[1])
 	}
 }
 

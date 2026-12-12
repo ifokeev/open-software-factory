@@ -78,6 +78,28 @@ In your private `myorg/my-factory` repository:
 2. Add Environment secret `CLOUDFLARE_API_TOKEN` (with **Edit Cloudflare Workers** permission) and Environment variable `CLOUDFLARE_ACCOUNT_ID`.
 3. Every push to `main` modifying `factory.yaml`, `runtimes/*.yaml`, `automations/*.md`, or `cloudflare-ingress/**` runs `.github/workflows/deploy-ingress.yml`, compiling `manifest.json` and running `npx cf deploy`.
 
+## 5. Optional: Enable the Read-Only Operations Dashboard (Cloudflare Access)
+
+The Worker can serve a strictly read-only operations overview (`GET /` and `GET /api/overview`) showing all automations, upcoming 24-hour UTC cron runs, recent GitHub Actions dispatches (including runs waiting for approval), and `IngressGuardDO` telemetry. It reuses your existing `Actions: read/write` token on `CONTROL_REPO` and exposes zero write controls.
+
+1. Route two custom domains to the Worker so webhooks and the dashboard stay isolated:
+   - `hooks.<yourdomain>` → GitHub App webhook endpoint (`POST /webhooks/github`)
+   - `ops.<yourdomain>` → Dashboard UI (`GET /` and `GET /api/overview`)
+2. In **Cloudflare Zero Trust → Access → Applications**, create a **Self-hosted** application protecting `ops.<yourdomain>` with a reusable **Allow** policy restricted to your operator email(s). Because `hooks.<yourdomain>` only serves `/webhooks/github`, no Access **Bypass** rule is needed.
+3. Copy your Access **Team Domain** (for example `https://myteam.cloudflareaccess.com`) and Application **Audience (AUD) Tag**.
+4. Set `WEBHOOK_HOST`, `DASHBOARD_HOST`, `DASHBOARD_ENABLED`, `ACCESS_TEAM_DOMAIN`, and `ACCESS_AUD` in `cloudflare-ingress/cloudflare.config.ts`, then redeploy with `npx cf deploy`:
+
+   ```ts
+   WEBHOOK_HOST: bindings.text("hooks.yourdomain.com"),
+   DASHBOARD_HOST: bindings.text("ops.yourdomain.com"),
+   DASHBOARD_ENABLED: bindings.text("true"),
+   ACCESS_TEAM_DOMAIN: bindings.text("https://myteam.cloudflareaccess.com"),
+   ACCESS_AUD: bindings.text("<your-access-aud-tag>"),
+   ```
+
+> [!IMPORTANT]
+> When `DASHBOARD_ENABLED` is `"true"`, `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are mandatory. The Worker fails closed (`503` if misconfigured, `401` on any missing or invalid `Cf-Access-Jwt-Assertion` JWT), and returns `404` if dashboard paths are requested on `WEBHOOK_HOST` or webhooks are sent to `DASHBOARD_HOST`.
+
 ## Verify
 
 Check the health endpoint on your deployed Worker route:
@@ -98,7 +120,7 @@ Expected response:
 }
 ```
 
-Next, label a test issue on a target repository (`autopilot`) and inspect **GitHub App → Advanced → Recent Deliveries** for a `202` response (`{"status":"dispatched",...}`).
+Next, label a test issue on a target repository (`autopilot`) and inspect **GitHub App → Advanced → Recent Deliveries** for a `202` response (`{"status":"dispatched",...}`). If you enabled the dashboard, visit `https://<your-worker-route>/` (signed in via Cloudflare Access) and confirm `curl -i https://<your-worker-route>/api/overview` without a JWT returns `401`.
 
 ## Troubleshooting
 

@@ -33,6 +33,11 @@ export default defineConfig({
       GITHUB_WEBHOOK_SECRET: bindings.secret(),
       GITHUB_DISPATCH_TOKEN: bindings.secret(),
       CONTROL_REPO: bindings.text("myorg/my-factory"),
+      WEBHOOK_HOST: bindings.text(""),
+      DASHBOARD_HOST: bindings.text(""),
+      DASHBOARD_ENABLED: bindings.text("false"),
+      ACCESS_TEAM_DOMAIN: bindings.text(""),
+      ACCESS_AUD: bindings.text(""),
     },
   },
 });

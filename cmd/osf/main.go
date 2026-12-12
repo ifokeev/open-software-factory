@@ -9,9 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"time"
+
 	"github.com/ifokeev/open-software-factory/internal/bootstrap"
 	"github.com/ifokeev/open-software-factory/internal/scaffold"
 	"github.com/ifokeev/open-software-factory/internal/spec"
+	"github.com/ifokeev/open-software-factory/internal/status"
 )
 
 var version = "dev"
@@ -38,6 +41,8 @@ func run(args []string) error {
 		return cmdCompile(args[1:])
 	case "resolve-dispatch":
 		return cmdResolveDispatch(args[1:])
+	case "status":
+		return cmdStatus(args[1:])
 	case "runtime":
 		return cmdRuntime(args[1:])
 	case "version", "--version", "-v":
@@ -59,6 +64,7 @@ Usage:
   osf init [dir] [--force]                 Scaffold a new starter factory repository
   osf validate [dir]                       Validate factory.yaml, runtimes, automations, and skills
   osf compile [dir] [--out manifest.json]  Compile deterministic routes & UTC crons for Cloudflare
+  osf status [dir] [flags]                 Show automations, 24h UTC schedule, recent runs, and optional runtime health
   osf resolve-dispatch [flags]             Validate workflow_dispatch inputs and output execution plan
   osf runtime bootstrap <name> [flags]     Commission an isolated Linux VM runtime over SSH/Orb/Lima
   osf runtime status <name> [flags]        Check runtime policy SHA-256 drift and runner health
@@ -245,6 +251,66 @@ func cmdResolveDispatch(args []string) error {
 		return err
 	}
 	fmt.Println(string(out))
+	return nil
+}
+
+func cmdStatus(args []string) error {
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	factoryDir := fs.String("factory-dir", "", "Path to factory repository root (defaults to positional dir or '.')")
+	controlRepo := fs.String("control-repo", "", "Control GitHub repository (owner/name, auto-detected from git origin when omitted)")
+	windowStr := fs.String("window", "24h", "Upcoming UTC cron schedule lookahead window (e.g. 24h, 48h)")
+	limit := fs.Int("limit", 15, "Maximum recent GitHub Actions runs to fetch")
+	checkRuntimes := fs.Bool("check-runtimes", false, "Query registered VMs via osf runtime status checks")
+	githubAPIURL := fs.String("github-api-url", "https://api.github.com", "GitHub REST API base URL")
+	noGitHub := fs.Bool("no-github", false, "Skip GitHub Actions API query (local spec + UTC schedule only)")
+	asJSON := fs.Bool("json", false, "Print status report as JSON")
+
+	valued := map[string]bool{
+		"factory-dir": true, "control-repo": true, "window": true,
+		"limit": true, "github-api-url": true,
+	}
+	if err := fs.Parse(normalizeArgs(args, valued)); err != nil {
+		return err
+	}
+
+	dir := "."
+	if *factoryDir != "" {
+		dir = *factoryDir
+	} else if fs.NArg() > 0 {
+		dir = fs.Arg(0)
+	}
+
+	window, err := time.ParseDuration(*windowStr)
+	if err != nil {
+		return fmt.Errorf("invalid --window %q: %w", *windowStr, err)
+	}
+
+	tree, err := spec.ValidateDir(dir)
+	if err != nil {
+		return err
+	}
+
+	rep, err := status.Collect(context.Background(), tree, status.Options{
+		ControlRepo:      *controlRepo,
+		Window:           window,
+		Limit:            *limit,
+		CheckRuntimes:    *checkRuntimes,
+		GitHubAPIBaseURL: *githubAPIURL,
+		NoGitHub:         *noGitHub,
+	})
+	if err != nil {
+		return err
+	}
+
+	if *asJSON {
+		raw, err := json.MarshalIndent(rep, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(raw))
+		return nil
+	}
+	status.FormatTable(os.Stdout, rep, time.Now().UTC())
 	return nil
 }
 

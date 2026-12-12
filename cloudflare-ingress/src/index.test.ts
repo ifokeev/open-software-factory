@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { verifyCloudflareAccessJWT } from "./access.js";
 import { PayloadTooLargeError, readBoundedBody, signGitHubWebhook, verifyGitHubSignature } from "./crypto.js";
-import { matchesCronUTC, utcMinuteKey } from "./cron.js";
+import { matchesCronUTC, upcomingCronRunsUTC, utcMinuteKey } from "./cron.js";
 import { IngressGuardStore, type SqlExecutor } from "./guard-do.js";
 import { createWorker } from "./index.js";
-import type { Env, GuardDecision, Manifest } from "./types.js";
+import type { Env, GuardDecision, IngressEventKind, IngressStats, Manifest } from "./types.js";
 
 /**
  * Lightweight deterministic in-memory SQLite mock implementing the exact queries
@@ -14,6 +15,8 @@ class InMemoryGuardSQL implements SqlExecutor {
   deliveries = new Map<string, number>();
   rateHits: number[] = [];
   cronFires = new Map<string, number>();
+  recentEvents: Array<{ id: number; ts: number; kind: string; automation_id: string; repo: string; detail: string }> = [];
+  nextEventID = 1;
 
   exec(query: string, ...bindings: unknown[]) {
     const q = query.trim().replace(/\s+/g, " ");
@@ -62,6 +65,42 @@ class InMemoryGuardSQL implements SqlExecutor {
       this.cronFires.set(String(bindings[0]), Number(bindings[1]));
       return { toArray: () => [] };
     }
+    if (q.startsWith("DELETE FROM recent_events WHERE ts <")) {
+      const cutoff = Number(bindings[0]);
+      this.recentEvents = this.recentEvents.filter((e) => e.ts >= cutoff);
+      return { toArray: () => [] };
+    }
+    if (q.startsWith("INSERT INTO recent_events")) {
+      this.recentEvents.push({
+        id: this.nextEventID++,
+        ts: Number(bindings[0]),
+        kind: String(bindings[1]),
+        automation_id: String(bindings[2]),
+        repo: String(bindings[3]),
+        detail: String(bindings[4]),
+      });
+      return { toArray: () => [] };
+    }
+    if (q.startsWith("DELETE FROM recent_events WHERE id NOT IN")) {
+      const limit = Number(bindings[0]);
+      this.recentEvents = [...this.recentEvents].sort((a, b) => b.id - a.id).slice(0, limit);
+      return { toArray: () => [] };
+    }
+    if (q.startsWith("SELECT kind, COUNT(*) AS cnt FROM recent_events")) {
+      const counts = new Map<string, number>();
+      for (const ev of this.recentEvents) {
+        counts.set(ev.kind, (counts.get(ev.kind) ?? 0) + 1);
+      }
+      return {
+        toArray: () => Array.from(counts.entries()).map(([kind, cnt]) => ({ kind, cnt })),
+      };
+    }
+    if (q.startsWith("SELECT id, ts, kind, automation_id, repo, detail FROM recent_events")) {
+      const limit = Number(bindings[0]);
+      return {
+        toArray: () => [...this.recentEvents].sort((a, b) => b.id - a.id).slice(0, limit),
+      };
+    }
     throw new Error(`Unexpected SQL query in mock: ${q}`);
   }
 }
@@ -92,6 +131,18 @@ function makeGuardNamespace() {
         },
         async checkAndRecordCronTick(minuteKey: string, nowMs: number): Promise<GuardDecision> {
           return store.checkAndRecordCronTick(minuteKey, nowMs);
+        },
+        async recordEvent(
+          nowMs: number,
+          kind: IngressEventKind,
+          automationId: string,
+          repo: string,
+          detail: string,
+        ): Promise<void> {
+          store.recordEvent(nowMs, kind, automationId, repo, detail);
+        },
+        async getStats(limit = 25): Promise<IngressStats> {
+          return store.getStats(limit);
         },
       };
     },
@@ -363,5 +414,366 @@ describe("Worker fetch & scheduled handlers", () => {
       itemNumber: "0",
       deliveryId: "cron:nightly-deps:2026-12-14T03:15Z",
     });
+  });
+});
+
+function toBase64Url(bytes: Uint8Array): string {
+  let str = "";
+  for (const b of bytes) str += String.fromCharCode(b);
+  return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function signTestJWT(
+  privateKey: CryptoKey,
+  kid: string,
+  payloadObj: Record<string, unknown>,
+): Promise<string> {
+  const enc = new TextEncoder();
+  const headerB64 = toBase64Url(enc.encode(JSON.stringify({ alg: "RS256", typ: "JWT", kid })));
+  const payloadB64 = toBase64Url(enc.encode(JSON.stringify(payloadObj)));
+  const sig = new Uint8Array(
+    await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, enc.encode(`${headerB64}.${payloadB64}`)),
+  );
+  return `${headerB64}.${payloadB64}.${toBase64Url(sig)}`;
+}
+
+describe("Read-only Dashboard & Cloudflare Access Auth", () => {
+  it("computes upcoming 24h UTC cron occurrences in chronological order", () => {
+    const now = new Date("2026-12-14T02:00:00Z"); // Monday
+    const items = upcomingCronRunsUTC(sampleManifest.cronJobs, now, 24, 50);
+    expect(items).toHaveLength(1);
+    expect(items[0].automationId).toBe("nightly-deps");
+    expect(items[0].scheduledAt).toBe("2026-12-14T03:15:00.000Z");
+  });
+
+  it("verifies Cloudflare Access RS256 JWTs and fails closed on invalid tokens", async () => {
+    const keyPair = (await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+
+    const pubJwk = (await crypto.subtle.exportKey("jwk", keyPair.publicKey)) as JsonWebKey & { kid?: string };
+    pubJwk.kid = "test-kid-1";
+
+    const nowMs = 1_797_100_000_000;
+    const nowSec = Math.floor(nowMs / 1000);
+    const jwksFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ keys: [pubJwk] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    const baseEnv = {
+      ACCESS_TEAM_DOMAIN: "https://test-team.cloudflareaccess.com",
+      ACCESS_AUD: "aud-123",
+    };
+
+    // Missing Access configuration -> 503 fail closed.
+    const misconfigured = await verifyCloudflareAccessJWT(
+      new Request("https://hooks.example.com/"),
+      { ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "" },
+      { fetchImpl: jwksFetch, now: () => nowMs, disableCache: true },
+    );
+    expect(misconfigured).toMatchObject({ ok: false, status: 503 });
+
+    // Valid token -> 200 ok + operator email.
+    const validToken = await signTestJWT(keyPair.privateKey, "test-kid-1", {
+      iss: "https://test-team.cloudflareaccess.com",
+      aud: ["aud-123"],
+      exp: nowSec + 300,
+      email: "operator@example.com",
+      sub: "user-1",
+    });
+    const okRes = await verifyCloudflareAccessJWT(
+      new Request("https://hooks.example.com/", { headers: { "Cf-Access-Jwt-Assertion": validToken } }),
+      baseEnv,
+      { fetchImpl: jwksFetch, now: () => nowMs, disableCache: true },
+    );
+    expect(okRes).toEqual({ ok: true, identity: { email: "operator@example.com", sub: "user-1" } });
+
+    // Expired token -> 401.
+    const expiredToken = await signTestJWT(keyPair.privateKey, "test-kid-1", {
+      iss: "https://test-team.cloudflareaccess.com",
+      aud: "aud-123",
+      exp: nowSec - 10,
+      email: "operator@example.com",
+    });
+    const expRes = await verifyCloudflareAccessJWT(
+      new Request("https://hooks.example.com/", { headers: { "Cf-Access-Jwt-Assertion": expiredToken } }),
+      baseEnv,
+      { fetchImpl: jwksFetch, now: () => nowMs, disableCache: true },
+    );
+    expect(expRes).toMatchObject({ ok: false, status: 401 });
+
+    // Wrong audience -> 401.
+    const wrongAudToken = await signTestJWT(keyPair.privateKey, "test-kid-1", {
+      iss: "https://test-team.cloudflareaccess.com",
+      aud: "wrong-aud",
+      exp: nowSec + 300,
+    });
+    const audRes = await verifyCloudflareAccessJWT(
+      new Request("https://hooks.example.com/", { headers: { "Cf-Access-Jwt-Assertion": wrongAudToken } }),
+      baseEnv,
+      { fetchImpl: jwksFetch, now: () => nowMs, disableCache: true },
+    );
+    expect(audRes).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it("gates dashboard endpoints by default, enforces Access JWT, and serves overview + UI", async () => {
+    const keyPair = (await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+    const pubJwk = (await crypto.subtle.exportKey("jwk", keyPair.publicKey)) as JsonWebKey & { kid?: string };
+    pubJwk.kid = "kid-dash";
+
+    const fixedNow = new Date("2026-12-14T02:00:00Z").getTime();
+    const guardNS = makeGuardNamespace();
+    await guardNS.getByName("stats:global").recordEvent(fixedNow - 60_000, "webhook_dispatched", "fix-issue", "myorg/my-app", "issue_labeled #42");
+
+    let failGitHub = false;
+    const worker = createWorker({
+      manifest: {
+        ...sampleManifest,
+        automations: [
+          {
+            id: "fix-issue",
+            enabled: true,
+            project: "my-app",
+            repo: "myorg/my-app",
+            runtime: "local",
+            harness: "codex",
+            concurrency: "queue",
+            timeout: "30m",
+            approvalEnvironment: "prod-gate",
+            triggers: [{ type: "github", event: "issue_labeled", label: "autopilot" }],
+          },
+          {
+            id: "nightly-deps",
+            enabled: true,
+            project: "my-app",
+            repo: "myorg/my-app",
+            runtime: "local",
+            harness: "codex",
+            concurrency: "ignore",
+            timeout: "30m",
+            triggers: [{ type: "cron", cron: "15 3 * * *" }],
+          },
+        ],
+      },
+      now: () => fixedNow,
+      fetchImpl: async (input) => {
+        const u = String(input);
+        if (u.endsWith("/cdn-cgi/access/certs")) {
+          return new Response(JSON.stringify({ keys: [pubJwk] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (failGitHub) {
+          return new Response("upstream unavailable", { status: 502 });
+        }
+        return new Response(
+          JSON.stringify({
+            workflow_runs: [
+              {
+                id: 901,
+                run_number: 12,
+                display_title: "fix-issue · myorg/my-app #42 (github)",
+                status: "waiting",
+                conclusion: null,
+                created_at: "2026-12-14T01:55:00Z",
+                updated_at: "2026-12-14T01:56:00Z",
+                run_started_at: "2026-12-14T01:55:00Z",
+                html_url: "https://github.com/myorg/my-factory/actions/runs/901",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+
+    const callFetch = (req: Request, envOverride: Partial<Env> = {}) => {
+      const env: Env = {
+        INGRESS_GUARD: guardNS,
+        GITHUB_WEBHOOK_SECRET: "whsec",
+        GITHUB_DISPATCH_TOKEN: "gh_tok",
+        CONTROL_REPO: "myorg/my-factory",
+        DASHBOARD_ENABLED: "true",
+        ACCESS_TEAM_DOMAIN: "https://test-team.cloudflareaccess.com",
+        ACCESS_AUD: "aud-dash",
+        ...envOverride,
+      };
+      return worker.fetch!(req as unknown as Parameters<NonNullable<typeof worker.fetch>>[0], env, {} as ExecutionContext);
+    };
+
+    // Disabled by default -> 404.
+    expect((await callFetch(new Request("https://hooks.example.com/"), { DASHBOARD_ENABLED: "false" })).status).toBe(404);
+
+    // Missing JWT -> 401.
+    expect((await callFetch(new Request("https://hooks.example.com/api/overview"))).status).toBe(401);
+
+    // Valid Access JWT -> serves HTML UI + full overview JSON.
+    const token = await signTestJWT(keyPair.privateKey, "kid-dash", {
+      iss: "https://test-team.cloudflareaccess.com",
+      aud: "aud-dash",
+      exp: Math.floor(fixedNow / 1000) + 600,
+      email: "ifokeev@example.com",
+      sub: "op-1",
+    });
+
+    const htmlResp = await callFetch(
+      new Request("https://hooks.example.com/", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    );
+    expect(htmlResp.status).toBe(200);
+    expect(htmlResp.headers.get("Cache-Control")).toBe("no-store");
+    expect(htmlResp.headers.get("X-Frame-Options")).toBe("DENY");
+    const html = await htmlResp.text();
+    expect(html).toContain("test-factory");
+    expect(html).toContain("ifokeev@example.com");
+
+    const apiResp = await callFetch(
+      new Request("https://hooks.example.com/api/overview", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    );
+    expect(apiResp.status).toBe(200);
+    const data = (await apiResp.json()) as {
+      counts: { automationsTotal: number; scheduledNext24h: number; waitingApprovalRuns: number };
+      automations: Array<{ id: string; lastRun?: { runNumber: number } }>;
+      ingress: IngressStats;
+      githubError?: string;
+    };
+    expect(data.counts.automationsTotal).toBe(2);
+    expect(data.counts.scheduledNext24h).toBe(1);
+    expect(data.counts.waitingApprovalRuns).toBe(1);
+    expect(data.automations.find((a) => a.id === "fix-issue")?.lastRun?.runNumber).toBe(12);
+    expect(data.ingress.totalDispatched).toBe(1);
+    expect(data.githubError).toBeUndefined();
+
+    // Graceful degradation when GitHub Actions API fails.
+    failGitHub = true;
+    const degradedResp = await callFetch(
+      new Request("https://hooks.example.com/api/overview", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    );
+    expect(degradedResp.status).toBe(200);
+    const degradedData = (await degradedResp.json()) as { githubError?: string };
+    expect(degradedData.githubError).toContain("502");
+  });
+
+  it("enforces hostname isolation between WEBHOOK_HOST and DASHBOARD_HOST", async () => {
+    const keyPair = (await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+    const pubJwk = (await crypto.subtle.exportKey("jwk", keyPair.publicKey)) as JsonWebKey & { kid?: string };
+    pubJwk.kid = "kid-split";
+
+    const fixedNow = new Date("2026-12-14T02:00:00Z").getTime();
+    const worker = createWorker({
+      manifest: sampleManifest,
+      now: () => fixedNow,
+      fetchImpl: async (input) => {
+        const u = String(input);
+        if (u.endsWith("/cdn-cgi/access/certs")) {
+          return new Response(JSON.stringify({ keys: [pubJwk] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ workflow_runs: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    });
+
+    const splitEnv: Env = {
+      INGRESS_GUARD: makeGuardNamespace(),
+      GITHUB_WEBHOOK_SECRET: "whsec_split",
+      GITHUB_DISPATCH_TOKEN: "tok_split",
+      CONTROL_REPO: "myorg/my-factory",
+      WEBHOOK_HOST: "hooks.example.com",
+      DASHBOARD_HOST: "ops.example.com",
+      DASHBOARD_ENABLED: "true",
+      ACCESS_TEAM_DOMAIN: "https://test-team.cloudflareaccess.com",
+      ACCESS_AUD: "aud-split",
+    };
+
+    const callFetch = (req: Request) =>
+      worker.fetch!(req as unknown as Parameters<NonNullable<typeof worker.fetch>>[0], splitEnv, {} as ExecutionContext);
+
+    const token = await signTestJWT(keyPair.privateKey, "kid-split", {
+      iss: "https://test-team.cloudflareaccess.com",
+      aud: "aud-split",
+      exp: Math.floor(fixedNow / 1000) + 600,
+      email: "operator@example.com",
+      sub: "op-split",
+    });
+
+    const webhookBody = new TextEncoder().encode(
+      JSON.stringify({
+        action: "labeled",
+        repository: { full_name: "myorg/my-app" },
+        sender: { id: 2017148 },
+        label: { name: "autopilot" },
+        issue: { number: 7 },
+      }),
+    );
+    const webhookSig = await signGitHubWebhook("whsec_split", webhookBody);
+    const webhookHeaders = {
+      "Content-Type": "application/json",
+      "X-GitHub-Event": "issues",
+      "X-GitHub-Delivery": "del-split-1",
+      "X-Hub-Signature-256": webhookSig,
+    };
+
+    // 1. ops.example.com serves dashboard + overview, rejects webhooks.
+    expect(
+      (await callFetch(new Request("https://ops.example.com/", { headers: { "Cf-Access-Jwt-Assertion": token } }))).status,
+    ).toBe(200);
+    expect(
+      (await callFetch(new Request("https://ops.example.com/api/overview", { headers: { "Cf-Access-Jwt-Assertion": token } }))).status,
+    ).toBe(200);
+    expect(
+      (await callFetch(new Request("https://ops.example.com/webhooks/github", { method: "POST", headers: webhookHeaders, body: webhookBody }))).status,
+    ).toBe(404);
+
+    // 2. hooks.example.com serves webhooks, rejects dashboard + overview.
+    expect(
+      (await callFetch(new Request("https://hooks.example.com/", { headers: { "Cf-Access-Jwt-Assertion": token } }))).status,
+    ).toBe(404);
+    expect(
+      (await callFetch(new Request("https://hooks.example.com/api/overview", { headers: { "Cf-Access-Jwt-Assertion": token } }))).status,
+    ).toBe(404);
+    expect(
+      (await callFetch(new Request("https://hooks.example.com/webhooks/github", { method: "POST", headers: webhookHeaders, body: webhookBody }))).status,
+    ).toBe(202);
+
+    // 3. Other hostnames (e.g. raw *.workers.dev) are rejected on both endpoints, while /healthz works anywhere.
+    expect(
+      (await callFetch(new Request("https://rogue.workers.dev/", { headers: { "Cf-Access-Jwt-Assertion": token } }))).status,
+    ).toBe(404);
+    expect(
+      (await callFetch(new Request("https://rogue.workers.dev/webhooks/github", { method: "POST", headers: webhookHeaders, body: webhookBody }))).status,
+    ).toBe(404);
+    expect((await callFetch(new Request("https://hooks.example.com/healthz"))).status).toBe(200);
   });
 });

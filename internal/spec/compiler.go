@@ -22,17 +22,40 @@ func CompileManifest(tree *FactoryTree) (*Manifest, error) {
 		AllowedActorIds: actorIDs,
 		Routes:          make([]ManifestRoute, 0),
 		CronJobs:        make([]ManifestCron, 0),
+		Automations:     make([]ManifestAutomation, 0, len(tree.Automations)),
 	}
 
 	for _, autoID := range SortedKeys(tree.Automations) {
 		auto := tree.Automations[autoID]
-		if !auto.IsEnabled() {
-			continue
-		}
 		proj := tree.Factory.Projects[auto.Project]
 		rtName := auto.Runtime
 		if rtName == "" {
 			rtName = proj.DefaultRuntime
+		}
+		harnessName := auto.Harness
+		if harnessName == "" {
+			harnessName = tree.Factory.Defaults.Harness
+		}
+		timeoutStr := auto.Timeout
+		if timeoutStr == "" {
+			timeoutStr = tree.Factory.Defaults.Timeout
+		}
+
+		manifest.Automations = append(manifest.Automations, ManifestAutomation{
+			ID:                  autoID,
+			Enabled:             auto.IsEnabled(),
+			Project:             auto.Project,
+			Repo:                proj.Repo,
+			Runtime:             rtName,
+			Harness:             harnessName,
+			Concurrency:         auto.Concurrency,
+			Timeout:             timeoutStr,
+			ApprovalEnvironment: auto.ApprovalEnvironment,
+			Triggers:            append([]Trigger(nil), auto.Triggers...),
+		})
+
+		if !auto.IsEnabled() {
+			continue
 		}
 		for _, trig := range auto.Triggers {
 			switch trig.Type {
