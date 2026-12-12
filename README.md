@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./docs/assets/header.png" alt="Open Software Factory — Git-native autonomous coding workflows" width="100%" />
+</p>
+
 # Open Software Factory
 
 `osfs/0.1` · Go 1.24+ · Cloudflare Workers (`cf` CLI) · Terraform / OpenTofu
@@ -21,7 +25,7 @@ Your private factory repository is the single source of truth. Signed commits to
 - **Subscription-backed CLI runners:** Run `codex` or `claude-code` on your own local (OrbStack/Lima) or remote Linux VMs using isolated CLI subscriptions instead of paying per-token API markups.
 - **Three-user VM isolation:** A privileged `osf-broker` fetches secrets, clones the target repo, and drops privileges via `sudo -n -u osf-agent` so the coding agent never sees master vault tokens or GitHub App keys.
 - **Git-native `osfs/0.1` spec:** Declare projects, secret providers, runtimes, markdown automations, and global `SKILL.md` bundles in one signed repository with JSON Schema validation.
-- **Zero-knowledge Cloudflare ingress + optional overview:** One Worker and one SQLite Durable Object (`IngressGuardDO`) verify webhook HMAC signatures, enforce an actor allowlist, deduplicate deliveries, rate-limit per project, dispatch reference-only inputs, and optionally serve a read-only Cloudflare Access dashboard alongside `osf status`.
+- **Zero-knowledge Cloudflare ingress + dashboard:** One Worker and one SQLite Durable Object (`IngressGuardDO`) verify webhook HMAC signatures, enforce an actor allowlist, deduplicate deliveries, rate-limit per project, dispatch reference-only inputs, and optionally serve a read-only Cloudflare Access dashboard alongside `osf status`.
 - **Eight scoped secret providers + redaction:** Resolve secrets on the host from `1password`, `sops`, `os-keychain`, `env`, `aws-secrets-manager`, `bitwarden`, `vault`, or `gcp-secret-manager`, inject by env or `0600` ephemeral file, and scrub leaked plaintext, base64, and URL-encoded forms from logs.
 - **Draft-PR guardrails:** Every run pushes only to `factory/*` branches, refuses changes to `.github/workflows/**` or protected branches, and opens a Draft PR for human review.
 

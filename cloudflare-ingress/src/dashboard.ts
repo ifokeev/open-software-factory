@@ -21,6 +21,7 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${safeFactory} — Operations Overview</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='1' y='1' width='62' height='62' rx='12' fill='%23111214'/%3E%3Cpath d='M40 14H14v36h36V24' fill='none' stroke='%23F4F3EF' stroke-width='4' stroke-linecap='butt'/%3E%3Cpath d='M32 50V32l9.5-9.5' fill='none' stroke='%23F4F3EF' stroke-width='4' stroke-linecap='butt'/%3E%3Crect x='44.2' y='12' width='7.8' height='7.8' fill='%23E86A2C'/%3E%3C/svg%3E" />
   <style>
     :root {
       --canvas: #F7F6F3;
@@ -81,12 +82,22 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
       border-bottom: 1px solid var(--border);
       margin-bottom: 28px;
     }
+    .title-lockup {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 8px;
+    }
+    .brand-mark {
+      flex: 0 0 auto;
+      display: block;
+    }
     .title-group h1 {
-      margin: 0 0 6px;
+      margin: 0;
       font-family: var(--serif);
       font-weight: 400;
       font-size: 38px;
-      line-height: 1.1;
+      line-height: 1.05;
       letter-spacing: -0.02em;
       color: var(--ink);
     }
@@ -351,7 +362,15 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
   <div class="wrap">
     <header class="topbar">
       <div class="title-group">
-        <h1>${safeFactory}</h1>
+        <div class="title-lockup">
+          <svg class="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" aria-hidden="true">
+            <rect x="1" y="1" width="62" height="62" rx="12" fill="#111214" stroke="#26282C" stroke-width="1.5" />
+            <path d="M 40 14 H 14 V 50 H 50 V 24" fill="none" stroke="#F4F3EF" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" />
+            <path d="M 32 50 V 32 L 41.5 22.5" fill="none" stroke="#F4F3EF" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" />
+            <rect x="44.2" y="12" width="7.8" height="7.8" fill="#E86A2C" />
+          </svg>
+          <h1>${safeFactory}</h1>
+        </div>
         <div class="meta-row">
           <span>osfs/0.1</span>
           <span>/</span>
