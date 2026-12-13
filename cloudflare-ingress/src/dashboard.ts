@@ -24,13 +24,20 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='1' y='1' width='62' height='62' rx='12' fill='%23111214'/%3E%3Cpath d='M40 14H14v36h36V24' fill='none' stroke='%23F4F3EF' stroke-width='4' stroke-linecap='butt'/%3E%3Cpath d='M32 50V32l9.5-9.5' fill='none' stroke='%23F4F3EF' stroke-width='4' stroke-linecap='butt'/%3E%3Crect x='44.2' y='12' width='7.8' height='7.8' fill='%23E86A2C'/%3E%3C/svg%3E" />
   <style>
     :root {
-      --canvas: #F7F6F3;
-      --surface: #FFFFFF;
-      --surface-subtle: #FBFBFA;
-      --border: #EAEAEA;
-      --ink: #111111;
+      /* Semantic M3-inspired surface & ink roles tuned to Open Software Factory */
+      --surface-canvas: #F7F6F3;
+      --surface-container: #FFFFFF;
+      --surface-container-low: #FBFBFA;
+      --surface-container-high: #EFEEE9;
+      --outline: #D6D5D0;
+      --outline-variant: #EAEAEA;
+      --primary: #111214;
+      --on-primary: #FFFFFF;
+      --accent: #E86A2C;
       --ink-body: #2F3437;
-      --ink-muted: #787774;
+      --ink-muted: #6E6D6A;
+
+      /* Status semantic containers */
       --green-bg: #EDF3EC;
       --green-fg: #346538;
       --blue-bg: #E1F3FE;
@@ -41,35 +48,50 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
       --red-fg: #9F2F2D;
       --neutral-bg: #EFEFED;
       --neutral-fg: #4F4E49;
+
+      /* 4dp / 8dp spacing scale */
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-6: 24px;
+      --space-8: 32px;
+
+      /* Typography */
       --sans: 'SF Pro Display', 'Geist Sans', 'Helvetica Neue', -apple-system, BlinkMacSystemFont, sans-serif;
       --serif: 'Instrument Serif', 'Newsreader', Georgia, serif;
       --mono: 'Geist Mono', 'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     }
 
-    * { box-sizing: border-box; }
+    *, *::before, *::after { box-sizing: border-box; }
     html, body {
       margin: 0;
       padding: 0;
-      background: var(--canvas);
+      background: var(--surface-canvas);
       color: var(--ink-body);
       font-family: var(--sans);
       font-size: 14px;
-      line-height: 1.6;
+      line-height: 1.5;
       -webkit-font-smoothing: antialiased;
     }
 
-    a {
-      color: var(--ink);
+    a:not(.btn) {
+      color: var(--primary);
       text-decoration: none;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--outline-variant);
       transition: border-color 160ms ease;
     }
-    a:hover { border-color: var(--ink); }
+    a:not(.btn):hover { border-color: var(--primary); }
+    a:not(.btn):focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 2px;
+    }
 
     .wrap {
-      max-width: 1180px;
+      max-width: 1184px;
       margin: 0 auto;
-      padding: 40px 24px 72px;
+      padding: var(--space-8) var(--space-6) 64px;
     }
 
     .topbar {
@@ -77,16 +99,16 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
       flex-wrap: wrap;
       align-items: flex-end;
       justify-content: space-between;
-      gap: 20px;
-      padding-bottom: 24px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 28px;
+      gap: var(--space-4);
+      padding-bottom: var(--space-6);
+      border-bottom: 1px solid var(--outline-variant);
+      margin-bottom: var(--space-6);
     }
     .title-lockup {
       display: flex;
       align-items: center;
-      gap: 14px;
-      margin-bottom: 8px;
+      gap: var(--space-3);
+      margin-bottom: var(--space-2);
     }
     .brand-mark {
       flex: 0 0 auto;
@@ -99,187 +121,322 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
       font-size: 38px;
       line-height: 1.05;
       letter-spacing: -0.02em;
-      color: var(--ink);
+      color: var(--primary);
     }
     .meta-row {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 10px;
+      gap: var(--space-2);
       font-family: var(--mono);
       font-size: 12px;
       color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
     }
+
+    /* M3 40px button system: uniform height + state layers + 8dp separation */
     .controls {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 10px;
+      gap: var(--space-2);
     }
     .btn {
+      position: relative;
+      overflow: hidden;
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      padding: 7px 13px;
-      border-radius: 5px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--ink);
+      justify-content: center;
+      gap: var(--space-2);
+      height: 40px;
+      padding: 0 var(--space-4);
+      margin: 0;
+      border-radius: 8px;
+      border: 1px solid var(--outline);
+      background: var(--surface-container);
+      color: var(--primary);
       font-family: var(--sans);
       font-size: 13px;
       font-weight: 500;
+      line-height: 1;
+      text-decoration: none;
+      white-space: nowrap;
+      vertical-align: middle;
+      appearance: none;
+      -webkit-appearance: none;
       cursor: pointer;
-      transition: transform 140ms ease, background 140ms ease, border-color 140ms ease;
+      user-select: none;
+      transition: transform 140ms cubic-bezier(0.2, 0, 0, 1), border-color 160ms ease, background-color 160ms ease;
     }
-    .btn:hover { background: var(--surface-subtle); border-color: #D6D6D3; }
+    .btn::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: currentColor;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms cubic-bezier(0.2, 0, 0, 1);
+    }
+    .btn:hover::after { opacity: 0.08; }
+    .btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .btn:focus-visible::after { opacity: 0.10; }
     .btn:active { transform: scale(0.98); }
-    .btn-primary {
-      background: var(--ink);
-      color: #FFFFFF;
-      border-color: var(--ink);
+    .btn:active::after { opacity: 0.12; }
+
+    /* Level 1: Filled Primary */
+    .btn-filled {
+      background: var(--primary);
+      color: var(--on-primary);
+      border-color: var(--primary);
     }
-    .btn-primary:hover { background: #333333; border-color: #333333; }
-    .btn-primary kbd {
-      background: rgba(255, 255, 255, 0.14);
-      color: #FFFFFF;
-      border-color: rgba(255, 255, 255, 0.22);
+    /* Level 2: Filled Tonal (for active state toggle) */
+    .btn-tonal {
+      background: var(--surface-container-high);
+      color: var(--primary);
+      border-color: var(--outline-variant);
     }
-    kbd {
-      display: inline-block;
+    /* Level 3: Outlined (for secondary navigation & inactive toggle) */
+    .btn-outlined {
+      background: var(--surface-container);
+      color: var(--primary);
+      border-color: var(--outline);
+    }
+
+    .btn-icon {
+      width: 15px;
+      height: 15px;
+      flex: 0 0 auto;
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green-fg);
+      flex: 0 0 auto;
+      transition: background-color 160ms ease;
+    }
+    .btn[aria-pressed="false"] .status-dot {
+      background: var(--ink-muted);
+    }
+    .btn kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 20px;
+      min-width: 20px;
       padding: 0 5px;
-      border: 1px solid var(--border);
+      border: 1px solid rgba(255, 255, 255, 0.24);
       border-radius: 4px;
-      background: var(--canvas);
+      background: rgba(255, 255, 255, 0.14);
       font-family: var(--mono);
       font-size: 11px;
-      line-height: 1.5;
-      color: var(--ink-muted);
+      line-height: 1;
+      color: var(--on-primary);
     }
 
     .banner {
       display: none;
-      margin-bottom: 20px;
-      padding: 12px 16px;
+      align-items: center;
+      gap: var(--space-3);
+      margin-bottom: var(--space-4);
+      padding: var(--space-3) var(--space-4);
       border-radius: 8px;
-      border: 1px solid var(--border);
+      border: 1px solid #EDE0B8;
       background: var(--yellow-bg);
       color: var(--yellow-fg);
       font-size: 13px;
+      line-height: 1.4;
     }
-    .banner.visible { display: block; }
+    .banner.visible { display: flex; }
+    .banner svg { flex: 0 0 auto; }
 
+    /* KPI Bento Row */
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
-      margin-bottom: 24px;
+      gap: var(--space-4);
+      margin-bottom: var(--space-6);
     }
     .kpi-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
+      background: var(--surface-container);
+      border: 1px solid var(--outline-variant);
       border-radius: 8px;
-      padding: 18px 20px;
-      transition: box-shadow 200ms ease;
+      padding: var(--space-4) 20px;
+      transition: box-shadow 200ms ease, border-color 200ms ease;
     }
-    .kpi-card:hover { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04); }
+    .kpi-card:hover {
+      border-color: var(--outline);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+    }
     .kpi-label {
       font-size: 11px;
       font-family: var(--mono);
       text-transform: uppercase;
       letter-spacing: 0.06em;
       color: var(--ink-muted);
-      margin-bottom: 8px;
+      margin-bottom: var(--space-2);
     }
     .kpi-value {
       font-family: var(--serif);
-      font-size: 34px;
+      font-size: 36px;
       line-height: 1.05;
-      color: var(--ink);
-      margin-bottom: 4px;
+      color: var(--primary);
+      font-variant-numeric: tabular-nums;
+      margin-bottom: var(--space-1);
     }
     .kpi-sub {
       font-size: 12px;
       color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
     }
 
+    /* Asymmetric 7fr / 5fr Workspace Grid */
     .main-grid {
       display: grid;
       grid-template-columns: 7fr 5fr;
-      gap: 18px;
-      margin-bottom: 18px;
+      gap: var(--space-4);
+      margin-bottom: var(--space-4);
     }
     .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
+      background: var(--surface-container);
+      border: 1px solid var(--outline-variant);
       border-radius: 8px;
-      padding: 22px 24px;
-      transition: box-shadow 200ms ease;
+      padding: var(--space-6);
+      transition: box-shadow 200ms ease, border-color 200ms ease;
     }
-    .card:hover { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04); }
+    .card:hover {
+      border-color: var(--outline);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+    }
     .card-header {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 16px;
+      gap: var(--space-3);
+      margin-bottom: var(--space-4);
     }
     .card-title {
       margin: 0;
       font-size: 15px;
       font-weight: 600;
-      color: var(--ink);
+      color: var(--primary);
       letter-spacing: -0.01em;
     }
     .card-note {
       font-family: var(--mono);
       font-size: 11px;
       color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
     }
 
+    /* M3 32px Filter Chips + Matching Search Field */
     .toolbar {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 14px;
+      gap: var(--space-3);
+      margin-bottom: var(--space-4);
     }
     .chips {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      align-items: center;
+      gap: var(--space-2);
     }
     .chip {
-      padding: 3px 10px;
-      border-radius: 9999px;
-      border: 1px solid var(--border);
-      background: var(--surface-subtle);
+      position: relative;
+      overflow: hidden;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 var(--space-3);
+      border-radius: 8px;
+      border: 1px solid var(--outline-variant);
+      background: var(--surface-container-low);
       color: var(--ink-muted);
-      font-size: 12px;
-      cursor: pointer;
-    }
-    .chip.active {
-      background: var(--ink);
-      color: #FFFFFF;
-      border-color: var(--ink);
-    }
-    .search-input {
-      padding: 5px 10px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      background: var(--surface-subtle);
-      color: var(--ink);
       font-family: var(--sans);
       font-size: 12px;
-      min-width: 180px;
+      font-weight: 500;
+      line-height: 1;
+      white-space: nowrap;
+      cursor: pointer;
+      user-select: none;
+      transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
     }
-    .search-input:focus { outline: none; border-color: #B8B7B2; background: var(--surface); }
+    .chip::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: currentColor;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms ease;
+    }
+    .chip:hover::after { opacity: 0.08; }
+    .chip:active::after { opacity: 0.12; }
+    .chip:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .chip-check {
+      display: none;
+      width: 12px;
+      height: 12px;
+      flex: 0 0 auto;
+    }
+    .chip.active {
+      background: var(--primary);
+      color: var(--on-primary);
+      border-color: var(--primary);
+    }
+    .chip.active .chip-check { display: block; }
 
+    .search-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .search-icon {
+      position: absolute;
+      left: 10px;
+      width: 14px;
+      height: 14px;
+      color: var(--ink-muted);
+      pointer-events: none;
+    }
+    .search-input {
+      height: 32px;
+      padding: 0 var(--space-3) 0 30px;
+      border: 1px solid var(--outline-variant);
+      border-radius: 8px;
+      background: var(--surface-container-low);
+      color: var(--primary);
+      font-family: var(--sans);
+      font-size: 12px;
+      line-height: 1;
+      min-width: 192px;
+      transition: border-color 150ms ease, background-color 150ms ease;
+    }
+    .search-input:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+      border-color: var(--outline);
+      background: var(--surface-container);
+    }
+
+    /* Data Tables: M3-inspired row clarity & tabular numbers */
     table {
       width: 100%;
       border-collapse: collapse;
     }
+    thead tr { height: 40px; }
     th {
       text-align: left;
       font-family: var(--mono);
@@ -288,30 +445,43 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
       text-transform: uppercase;
       letter-spacing: 0.05em;
       color: var(--ink-muted);
-      padding: 0 8px 10px 0;
-      border-bottom: 1px solid var(--border);
+      padding: 0 var(--space-3) 0 0;
+      border-bottom: 1px solid var(--outline-variant);
+      vertical-align: middle;
+    }
+    tbody tr {
+      transition: background-color 120ms ease;
+    }
+    tbody tr:hover {
+      background: rgba(17, 18, 20, 0.025);
     }
     td {
-      padding: 11px 8px 11px 0;
-      border-bottom: 1px solid var(--border);
-      vertical-align: top;
+      min-height: 52px;
+      padding: 14px var(--space-3) 14px 0;
+      border-bottom: 1px solid var(--outline-variant);
+      vertical-align: middle;
       font-size: 13px;
+      font-variant-numeric: tabular-nums;
     }
-    tr:last-child td { border-bottom: none; }
+    tbody tr:last-child td { border-bottom: none; }
 
-    .mono { font-family: var(--mono); font-size: 12px; }
-    .muted { color: var(--ink-muted); font-size: 12px; }
+    .mono { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .muted { color: var(--ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
     .pill {
-      display: inline-block;
-      padding: 2px 8px;
+      display: inline-flex;
+      align-items: center;
+      height: 20px;
+      padding: 0 var(--space-2);
       border-radius: 9999px;
       font-family: var(--mono);
       font-size: 10px;
       font-weight: 600;
       text-transform: uppercase;
       letter-spacing: 0.05em;
+      line-height: 1;
       white-space: nowrap;
+      vertical-align: middle;
     }
     .pill-green { background: var(--green-bg); color: var(--green-fg); }
     .pill-blue { background: var(--blue-bg); color: var(--blue-fg); }
@@ -322,19 +492,18 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
     .timeline-list, .feed-list {
       display: flex;
       flex-direction: column;
-      gap: 0;
     }
     .list-row {
       display: flex;
       align-items: flex-start;
       justify-content: space-between;
-      gap: 12px;
-      padding: 10px 0;
-      border-bottom: 1px solid var(--border);
+      gap: var(--space-3);
+      padding: var(--space-3) 0;
+      border-bottom: 1px solid var(--outline-variant);
     }
     .list-row:last-child { border-bottom: none; }
     .empty {
-      padding: 20px 0;
+      padding: var(--space-4) 0;
       color: var(--ink-muted);
       font-size: 13px;
     }
@@ -349,6 +518,15 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
       transform: translateY(0);
     }
 
+    @media (pointer: coarse) {
+      .btn { height: 44px; }
+      .chip { height: 36px; }
+      .search-input { height: 36px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .reveal { opacity: 1; transform: none; transition: none; }
+      * { transition-duration: 0.01ms !important; }
+    }
     @media (max-width: 960px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .main-grid { grid-template-columns: 1fr; }
@@ -381,14 +559,31 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
           <span id="utc-clock">UTC --:--</span>
         </div>
       </div>
-      <div class="controls">
-        <button id="toggle-auto" class="btn" type="button">Auto-refresh: 30s</button>
-        <button id="refresh-btn" class="btn btn-primary" type="button">Refresh <kbd>R</kbd></button>
-        <a class="btn" href="${actionsHref}" target="_blank" rel="noopener noreferrer">Open GitHub Actions</a>
+      <div class="controls" role="toolbar" aria-label="Dashboard controls">
+        <button id="toggle-auto" class="btn btn-tonal" type="button" aria-pressed="true">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="toggle-auto-label">Auto-refresh: 30s</span>
+        </button>
+        <button id="refresh-btn" class="btn btn-filled" type="button">
+          <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6" />
+            <path d="M13.5 2.5v2.75H10.75" />
+          </svg>
+          <span>Refresh</span>
+          <kbd>R</kbd>
+        </button>
+        <a class="btn btn-outlined" href="${actionsHref}" target="_blank" rel="noopener noreferrer">
+          <span>Open GitHub Actions</span>
+          <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6.5 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" />
+            <path d="M9.5 2.5h4v4" />
+            <path d="M7.5 8.5l6-6" />
+          </svg>
+        </a>
       </div>
     </header>
 
-    <div id="error-banner" class="banner" role="status"></div>
+    <div id="error-banner" class="banner" role="status" aria-live="polite"></div>
 
     <section class="kpi-grid reveal" aria-label="Overview Metrics">
       <div class="kpi-card">
@@ -420,15 +615,21 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
           <span class="card-note" id="auto-count-note"></span>
         </div>
         <div class="toolbar">
-          <div class="chips" id="filter-chips">
-            <button class="chip active" data-filter="all" type="button">All</button>
-            <button class="chip" data-filter="enabled" type="button">Enabled</button>
-            <button class="chip" data-filter="cron" type="button">Cron</button>
-            <button class="chip" data-filter="github" type="button">GitHub</button>
-            <button class="chip" data-filter="manual" type="button">Manual</button>
-            <button class="chip" data-filter="disabled" type="button">Disabled</button>
+          <div class="chips" id="filter-chips" role="group" aria-label="Filter automations by trigger or status">
+            <button class="chip active" data-filter="all" type="button" aria-pressed="true"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>All</span></button>
+            <button class="chip" data-filter="enabled" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Enabled</span></button>
+            <button class="chip" data-filter="cron" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Cron</span></button>
+            <button class="chip" data-filter="github" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>GitHub</span></button>
+            <button class="chip" data-filter="manual" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Manual</span></button>
+            <button class="chip" data-filter="disabled" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Disabled</span></button>
           </div>
-          <input id="search-input" class="search-input" type="search" placeholder="Filter by ID or repo..." aria-label="Filter automations" />
+          <div class="search-wrap">
+            <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5" />
+              <path d="M10.5 10.5L13.5 13.5" />
+            </svg>
+            <input id="search-input" class="search-input" type="search" placeholder="Filter by ID or repo..." aria-label="Filter automations" />
+          </div>
         </div>
         <div style="overflow-x:auto;">
           <table>
@@ -494,6 +695,50 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
         if (className) node.className = className;
         if (text !== undefined && text !== null) node.textContent = String(text);
         return node;
+      }
+
+      function warningIcon() {
+        const svgNS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("viewBox", "0 0 16 16");
+        svg.setAttribute("width", "16");
+        svg.setAttribute("height", "16");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "1.5");
+        svg.setAttribute("stroke-linecap", "round");
+        svg.setAttribute("stroke-linejoin", "round");
+        svg.setAttribute("aria-hidden", "true");
+        const tri = document.createElementNS(svgNS, "path");
+        tri.setAttribute("d", "M8 2.2 14.2 13.2H1.8L8 2.2Z");
+        const line = document.createElementNS(svgNS, "path");
+        line.setAttribute("d", "M8 6.4v3");
+        const dot = document.createElementNS(svgNS, "path");
+        dot.setAttribute("d", "M8 11.4h.01");
+        svg.append(tri, line, dot);
+        return svg;
+      }
+
+      function formatGitHubError(raw) {
+        const str = String(raw || "");
+        const statusMatch = str.match(/\\((\\d{3})\\)/);
+        const code = statusMatch ? statusMatch[1] : "";
+        let message = str;
+        const braceIdx = str.indexOf("{");
+        if (braceIdx >= 0) {
+          try {
+            const parsed = JSON.parse(str.slice(braceIdx));
+            if (parsed && typeof parsed.message === "string") {
+              message = parsed.message;
+            }
+          } catch {
+            // Keep raw message if JSON snippet is malformed.
+          }
+        }
+        if (code === "401") {
+          return "GitHub Actions unavailable (HTTP 401: " + message + ") — configure GITHUB_DISPATCH_TOKEN to load workflow runs.";
+        }
+        return "GitHub Actions warning" + (code ? " (HTTP " + code + ")" : "") + ": " + message;
       }
 
       function safeGitHubLink(url, label) {
@@ -574,7 +819,10 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
 
           const tdName = document.createElement("td");
           const titleLine = document.createElement("div");
-          titleLine.appendChild(el("strong", "", a.id + " "));
+          titleLine.style.display = "flex";
+          titleLine.style.alignItems = "center";
+          titleLine.style.gap = "8px";
+          titleLine.appendChild(el("strong", "", a.id));
           titleLine.appendChild(el("span", a.enabled ? "pill pill-green" : "pill pill-neutral", a.enabled ? "enabled" : "disabled"));
           tdName.appendChild(titleLine);
           tdName.appendChild(el("div", "muted mono", a.repo));
@@ -694,18 +942,22 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
         }
       }
 
+      function showBanner(text) {
+        const banner = document.getElementById("error-banner");
+        banner.textContent = "";
+        if (text) {
+          banner.appendChild(warningIcon());
+          banner.appendChild(el("span", "", text));
+          banner.classList.add("visible");
+        } else {
+          banner.classList.remove("visible");
+        }
+      }
+
       function renderAll(data) {
         currentData = data;
         document.getElementById("utc-clock").textContent = "UTC " + (data.generatedAt || "").slice(11, 16);
-
-        const banner = document.getElementById("error-banner");
-        if (data.githubError) {
-          banner.textContent = "GitHub Actions warning: " + data.githubError;
-          banner.classList.add("visible");
-        } else {
-          banner.textContent = "";
-          banner.classList.remove("visible");
-        }
+        showBanner(data.githubError ? formatGitHubError(data.githubError) : "");
 
         const c = data.counts;
         document.getElementById("kpi-automations").textContent = String(c.automationsEnabled) + "/" + String(c.automationsTotal);
@@ -728,9 +980,7 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
           const data = await resp.json();
           renderAll(data);
         } catch (err) {
-          const banner = document.getElementById("error-banner");
-          banner.textContent = "Failed to refresh overview: " + (err && err.message ? err.message : String(err));
-          banner.classList.add("visible");
+          showBanner("Failed to refresh overview: " + (err && err.message ? err.message : String(err)));
         }
       }
 
@@ -739,7 +989,9 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
         if (!btn) return;
         activeFilter = btn.getAttribute("data-filter") || "all";
         for (const elBtn of document.querySelectorAll("#filter-chips .chip")) {
-          elBtn.classList.toggle("active", elBtn === btn);
+          const isMatch = elBtn === btn;
+          elBtn.classList.toggle("active", isMatch);
+          elBtn.setAttribute("aria-pressed", String(isMatch));
         }
         if (currentData) renderAutomations(currentData);
       });
@@ -751,9 +1003,13 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
 
       document.getElementById("refresh-btn").addEventListener("click", () => { void loadOverview(); });
 
-      document.getElementById("toggle-auto").addEventListener("click", (e) => {
+      const toggleBtn = document.getElementById("toggle-auto");
+      const toggleLabel = document.getElementById("toggle-auto-label");
+      toggleBtn.addEventListener("click", () => {
         autoRefresh = !autoRefresh;
-        e.target.textContent = autoRefresh ? "Auto-refresh: 30s" : "Auto-refresh: Off";
+        toggleBtn.setAttribute("aria-pressed", String(autoRefresh));
+        toggleBtn.className = autoRefresh ? "btn btn-tonal" : "btn btn-outlined";
+        toggleLabel.textContent = autoRefresh ? "Auto-refresh: 30s" : "Auto-refresh: Off";
         if (timerId) clearInterval(timerId);
         if (autoRefresh) timerId = setInterval(() => { void loadOverview(); }, 30000);
       });

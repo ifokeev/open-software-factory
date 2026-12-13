@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "cf dev",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "cf build",
