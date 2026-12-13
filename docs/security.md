@@ -1,0 +1,84 @@
+# Security Model
+
+Open Software Factory assumes the coding CLI harness (and any repository code or prompt it reads) is **untrusted**. Every trust boundary enforces least privilege, explicit allowlists, and defense in depth.
+
+## Trust Zones & Blast Radius
+
+| Component | Credentials Held | Network Exposure | Worst-Case Compromise Impact |
+| --- | --- | --- | --- |
+| **Cloudflare Ingress Worker** | `GITHUB_WEBHOOK_SECRET`, fine-grained `GITHUB_DISPATCH_TOKEN` (`actions:write` on control repo only) | Public HTTPS (`POST /webhooks/github`) + optional Cloudflare WAF | Attacker can only send `workflow_dispatch` reference pointers; control repo re-validates via GitHub API and host policy. |
+| **Private Control Repo (`main`)** | None (`workflow_dispatch` only; Cloudflare deploy Env holds CF deploy token) | GitHub private repo + signed-commit ruleset | Requires compromised operator signing key to alter `factory.yaml` or workflows. |
+| **VM Broker (`osf-broker`)** | Host `/etc/osf/env` (per-runtime provider token, `0600`), ephemeral 1h single-repo GitHub App token | Outbound HTTPS only; **zero** public inbound ports | Bounded to repositories listed in `/etc/osf/runner-policy.yaml` and vaults accessible to that single VM's token. |
+| **VM Agent (`osf-agent`)** | Local CLI subscription (`~/.codex/auth.json`) + project-allowlisted secrets only | Inherits VM outbound rules; cannot SSH to operators or peer VMs | Cannot read `/etc/osf/env`, master vault tokens, or GitHub App credentials; cannot push to protected branches or `.github/workflows/**`. |
+
+## Enforced Controls
+
+### 1. Three-User VM Isolation & Host-Immutable Policy
+
+Provisioned Linux VMs separate duties across three non-root OS accounts:
+
+- `osf-admin`: Operator bootstrap account with `sudo` used only during `osf runtime bootstrap`, `status`, and `revoke`.
+- `osf-broker`: Runs `actions/runner` and `osf-run`. Reads `/etc/osf/env` (`0600 osf-broker:osf-broker`) and has passwordless `sudo -n -u osf-agent` restricted to `/usr/local/bin/osf-run --agent-exec`.
+- `osf-agent`: Executes `codex` or `claude-code` inside `/var/lib/osf/work` with no login shell (`/usr/sbin/nologin`) and no read access to `/etc/osf/env`.
+
+Before launching any harness, `osf-run` enforces `/etc/osf/runner-policy.yaml` (`0644 root:root`):
+
+- Target repository must appear in `allowedRepos`.
+- Triggering actor must appear in `allowedActorIds`.
+- Harness command must match `allowedHarnesses`.
+- Working directory must resolve inside `workdirRoot`.
+- `specSha256` hashes `factory.yaml`, `runtimes/*.yaml`, `automations/*.md`, and `skills/*/SKILL.md` so `osf runtime status` detects any drift between Git and the VM.
+
+### 2. Double-Layer Env Scrubbing & Stream Redaction
+
+`osf-broker` drops privileges via `sudo -n -u osf-agent /usr/local/bin/osf-run --agent-exec --env-file <json> -- <cmd> [args...]`. Both the broker (`ScrubMasterEnv`) and `--agent-exec` strip master provider variables before `syscall.Exec`:
+
+- `OP_*` (1Password)
+- `SOPS_*` (SOPS / age)
+- `BWS_*` (Bitwarden Secrets Manager)
+- `VAULT_*` (HashiCorp Vault)
+- `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`
+- `GOOGLE_APPLICATION_CREDENTIALS`
+- `GITHUB_APP_PRIVATE_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`
+
+Only secrets explicitly declared under `projects.<id>.secrets` are injected (`env` or `0600` ephemeral file shredded on exit). All stdout/stderr from the child harness passes through a chunk-safe `RedactingWriter` that masks plaintext, standard base64, raw base64, and URL-encoded forms of resolved secrets (plus ephemeral GitHub App tokens), and emits `::add-mask::` annotations when running in GitHub Actions.
+
+### 3. Anti-Forgery Re-Verification & External Fork Isolation
+
+When `--clone-and-pr` is set:
+
+- `osf-run` parses the GitHub App PEM key in memory via `githubapp.ParseRSAPrivateKey` and mints a **1-hour installation token scoped strictly to the single target repo**.
+- `VerifyEvent` re-fetches the issue, comment, PR, or review directly from the GitHub API rather than trusting `workflow_dispatch` inputs, verifies the actor against `allowedActorIds`, and **rejects external-fork pull requests**.
+- If `--verify-commit-sig` is enabled, `osf-run` verifies the GPG/SSH commit signature on the control repo checkout before reading any automation prompt.
+
+### 4. Branch & Workflow File Guardrails
+
+After the agent exits, `osf-broker` inspects git status and diff before committing or pushing:
+
+- Any addition, modification, or deletion matching `.github/workflows/` (case-insensitive) aborts the push immediately.
+- Branch names must stay under `github.branchPrefix` (default `factory/`) and cannot target protected branches (`main`, `master`).
+- Pull requests are opened as drafts when `github.draftPrOnly: true`.
+
+### 5. Zero-Secrets Cloud-Init & Asymmetric Mesh ACLs
+
+Terraform `cloud-init` templates (`osf-linux-vm` and `osf-headscale`) contain zero persistent credentials (no 1Password service account tokens, GitHub runner tokens, or R2 keys in cloud-init metadata). Post-boot secrets are streamed directly over authenticated SSH or the private overlay network. When Headscale is enabled, its ACL policy (`acl.hujson`) allows `group:operators` → `tag:osf-runtime` on ports `22` and `3000-9999` while denying runtime-to-operator and runtime-to-runtime connections.
+
+## Adversarial Security Test Suite
+
+`tests/security/security_test.go` verifies these boundaries end-to-end:
+
+| Test | What It Audits |
+| --- | --- |
+| `TestSecurity_SecretExfiltrationDrill` | Confirms `codex` and `claude-code` cannot see `OP_*`, `SOPS_*`, `AWS_*`, or App keys, and attempts to echo plaintext/base64/URL-encoded secrets are scrubbed and `inject: file` paths shredded. |
+| `TestSecurity_CompromisedCloudflareForgedDispatch` | Confirms unauthorized `actorId` or `repo` dispatches are rejected by `ResolveDispatch` and `VerifyRun`. |
+| `TestSecurity_ExternalForkAndSkillIsolation` | Confirms external fork PR reviews are rejected by `VerifyEvent`, global skills are staged read-only (`0444`), and repo-local skills override matching global slugs. |
+| `TestSecurity_WorkflowFileAndProtectedBranchGuards` | Confirms `.github/workflows/**` edits (including mixed-case `.GitHub/Workflows/`) and pushes outside `factory/*` fail hard. |
+| `TestSecurity_HostPolicyEnforcement` | Confirms `VerifyRun` denies unapproved repos, actors, harness commands, and `workdirRoot` path escapes. |
+| `TestSecurity_HeadscaleAsymmetricACLAudit` | Audits `acl.hujson.tftpl` to confirm `group:operators` → `tag:osf-runtime` is one-way with zero reverse runtime rules. |
+| `TestSecurity_CloudInitZeroSecretsAudit` | Audits `cloud-init.yaml.tftpl` files across VM and Headscale modules to verify zero embedded tokens or `LITESTREAM_SECRET_ACCESS_KEY` values. |
+
+Run the security suite directly:
+
+```bash
+make test-security
+```

@@ -1,0 +1,16 @@
+description: Local isolated Linux VM runtime (OrbStack / Lima)
+location: local
+os: linux
+arch: arm64
+slots: 2
+isolation: vm
+runnerLabels: ["self-hosted", "osf", "local"]
+harnesses:
+  codex:
+    command: "codex"
+    authMode: subscription
+    sandboxMode: workspace-write
+projects: [my-app]
+ssh:
+  user: osf-admin
+  transport: auto

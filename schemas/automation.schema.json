@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-software-factory.dev/schemas/osfs-0.1/automation.schema.json",
+  "title": "automations/<name>.md frontmatter (osfs/0.1)",
+  "description": "YAML frontmatter of an autopilot automation file. Markdown body is the task prompt.",
+  "type": "object",
+  "required": [
+    "project",
+    "concurrency",
+    "triggers"
+  ],
+  "additionalProperties": false,
+  "patternProperties": {
+    "^x-": {}
+  },
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "default": true
+    },
+    "project": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "runtime": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "harness": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "concurrency": {
+      "type": "string",
+      "enum": [
+        "queue",
+        "cancel",
+        "ignore"
+      ]
+    },
+    "timeout": {
+      "type": "string",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
+    },
+    "approvalEnvironment": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "triggers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/trigger"
+      }
+    }
+  },
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "trigger": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "cron",
+            "github",
+            "manual"
+          ]
+        },
+        "cron": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "5-field UTC cron expression (required when type=cron)."
+        },
+        "event": {
+          "type": "string",
+          "enum": [
+            "issue_labeled",
+            "issue_comment_created",
+            "pr_review_submitted",
+            "push"
+          ],
+          "description": "GitHub event kind (required when type=github)."
+        },
+        "label": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Optional label filter for GitHub issue/PR events."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "cron"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "cron"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "event"
+                  ]
+                },
+                {
+                  "required": [
+                    "label"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "github"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "event"
+            ],
+            "not": {
+              "required": [
+                "cron"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "manual"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "cron"
+                  ]
+                },
+                {
+                  "required": [
+                    "event"
+                  ]
+                },
+                {
+                  "required": [
+                    "label"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-software-factory.dev/schemas/osfs-0.1/manifest.schema.json",
+  "title": "Compiled manifest.json (osfs/0.1)",
+  "description": "Deterministic routing and cron schedule manifest compiled from factory.yaml and automations/*.md for the Cloudflare Ingress Bridge. Contains zero secrets.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "factoryName",
+    "allowedActorIds",
+    "routes",
+    "cronJobs"
+  ],
+  "additionalProperties": false,
+  "patternProperties": {
+    "^x-": {}
+  },
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "osfs/0.1"
+    },
+    "factoryName": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "allowedActorIds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "automationId",
+          "project",
+          "repo",
+          "event",
+          "runtime",
+          "concurrency"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "automationId": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "project": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[^/\\s]+/[^/\\s]+$"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "issue_labeled",
+              "issue_comment_created",
+              "pr_review_submitted",
+              "push"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "runtime": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "concurrency": {
+            "type": "string",
+            "enum": [
+              "queue",
+              "cancel",
+              "ignore"
+            ]
+          }
+        }
+      }
+    },
+    "cronJobs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "automationId",
+          "project",
+          "repo",
+          "cron",
+          "runtime",
+          "concurrency"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "automationId": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "project": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[^/\\s]+/[^/\\s]+$"
+          },
+          "cron": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "runtime": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "concurrency": {
+            "type": "string",
+            "enum": [
+              "queue",
+              "cancel",
+              "ignore"
+            ]
+          }
+        }
+      }
+    },
+    "automations": {
+      "type": "array",
+      "description": "Metadata for all declared automations (enabled, disabled, manual-only). Contains zero prompts or secrets.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "enabled",
+          "project",
+          "repo",
+          "runtime",
+          "harness",
+          "concurrency",
+          "timeout",
+          "triggers"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "project": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[^/\\s]+/[^/\\s]+$"
+          },
+          "runtime": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "harness": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "concurrency": {
+            "type": "string",
+            "enum": [
+              "queue",
+              "cancel",
+              "ignore"
+            ]
+          },
+          "timeout": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "approvalEnvironment": {
+            "type": "string"
+          },
+          "triggers": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "cron",
+                    "github",
+                    "manual"
+                  ]
+                },
+                "cron": {
+                  "type": "string"
+                },
+                "event": {
+                  "type": "string",
+                  "enum": [
+                    "issue_labeled",
+                    "issue_comment_created",
+                    "pr_review_submitted",
+                    "push"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    }
+  }
+}

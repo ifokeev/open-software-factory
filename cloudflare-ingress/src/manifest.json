@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "osfs/0.1",
+  "factoryName": "my-factory",
+  "allowedActorIds": [12345],
+  "routes": [
+    {
+      "automationId": "fix-issue",
+      "project": "my-app",
+      "repo": "myorg/my-app",
+      "event": "issue_labeled",
+      "label": "autopilot",
+      "runtime": "local",
+      "concurrency": "queue"
+    }
+  ],
+  "cronJobs": [],
+  "automations": [
+    {
+      "id": "fix-issue",
+      "enabled": true,
+      "project": "my-app",
+      "repo": "myorg/my-app",
+      "runtime": "local",
+      "harness": "codex",
+      "concurrency": "queue",
+      "timeout": "30m",
+      "triggers": [
+        {
+          "type": "github",
+          "event": "issue_labeled",
+          "label": "autopilot"
+        },
+        {
+          "type": "manual"
+        }
+      ]
+    }
+  ]
+}

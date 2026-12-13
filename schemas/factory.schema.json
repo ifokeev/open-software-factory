@@ -1,0 +1,388 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-software-factory.dev/schemas/osfs-0.1/factory.schema.json",
+  "title": "factory.yaml (osfs/0.1)",
+  "description": "Root declarative specification for an Open Software Factory instance.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "name",
+    "github",
+    "secretProviders",
+    "projects",
+    "defaults"
+  ],
+  "additionalProperties": false,
+  "patternProperties": {
+    "^x-": {}
+  },
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "osfs/0.1",
+      "description": "Open Software Factory Spec version."
+    },
+    "name": {
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Human-readable factory name."
+    },
+    "github": {
+      "type": "object",
+      "required": [
+        "allowedActorIds",
+        "branchPrefix",
+        "draftPrOnly"
+      ],
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "appId": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "GitHub App ID installed only on selected target repositories."
+        },
+        "appPrivateKeyRef": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*://\\S+$",
+          "description": "SecretProvider URI referencing the Target-Repo GitHub App PEM private key (never stored in GitHub Secrets)."
+        },
+        "allowedActorIds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Numeric GitHub user IDs permitted to trigger autopilot runs."
+        },
+        "branchPrefix": {
+          "$ref": "#/$defs/nonEmptyString",
+          "default": "factory/",
+          "description": "Branch prefix enforced for all factory-created PR branches."
+        },
+        "draftPrOnly": {
+          "type": "boolean",
+          "default": true,
+          "description": "When true, factory runs only open draft PRs and never auto-merge."
+        }
+      }
+    },
+    "secretProviders": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/secretProvider"
+      },
+      "description": "Catalog of scoped secret providers referenced by <provider-id>://<path> URIs."
+    },
+    "projects": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/project"
+      },
+      "description": "Target repositories managed by this factory."
+    },
+    "defaults": {
+      "type": "object",
+      "required": [
+        "harness",
+        "timeout",
+        "maxConcurrentRuns"
+      ],
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "harness": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Default CLI harness name (must exist on the selected runtime)."
+        },
+        "timeout": {
+          "$ref": "#/$defs/durationString",
+          "description": "Default run timeout (Go duration format, e.g. 30m, 1h)."
+        },
+        "maxConcurrentRuns": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Default max concurrent runs per project."
+        }
+      }
+    },
+    "mesh": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "controlUrl": {
+          "type": "string",
+          "description": "Empty string uses Tailscale Free; HTTPS URL targets self-hosted Headscale."
+        },
+        "operatorGroup": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Operator ACL group allowed inbound access to runtime VMs."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "durationString": {
+      "type": "string",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
+    },
+    "secretProvider": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "1password",
+            "sops",
+            "os-keychain",
+            "env",
+            "aws-secrets-manager",
+            "bitwarden",
+            "vault",
+            "gcp-secret-manager"
+          ]
+        },
+        "vault": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "1Password vault ceiling (required for type=1password)."
+        },
+        "file": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Encrypted SOPS file path (required for type=sops)."
+        },
+        "servicePrefix": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "OS keychain service prefix ceiling (required for type=os-keychain)."
+        },
+        "prefix": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Environment variable or secret prefix ceiling (required for env, aws-secrets-manager, vault, and gcp-secret-manager)."
+        },
+        "region": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "AWS region (required for type=aws-secrets-manager)."
+        },
+        "projectId": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Project ID ceiling (required for type=bitwarden and type=gcp-secret-manager)."
+        },
+        "mount": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "KV secrets engine mount path (required for type=vault)."
+        },
+        "address": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Optional Vault server URL (e.g. https://vault.internal:8200)."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "1password"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "vault"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "sops"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "file"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "os-keychain"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "servicePrefix"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "env"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "prefix"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "aws-secrets-manager"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "region",
+              "prefix"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "bitwarden"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "projectId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "vault"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "mount",
+              "prefix"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "gcp-secret-manager"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "projectId",
+              "prefix"
+            ]
+          }
+        }
+      ]
+    },
+    "project": {
+      "type": "object",
+      "required": [
+        "repo",
+        "defaultRuntime"
+      ],
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "repo": {
+          "type": "string",
+          "pattern": "^[^/\\s]+/[^/\\s]+$",
+          "description": "Target GitHub repository in owner/name format."
+        },
+        "defaultRuntime": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Runtime filename (without .yaml) used when an automation omits runtime."
+        },
+        "secrets": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Z_][A-Z0-9_]*$"
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*://\\S+$"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "ref",
+                  "inject"
+                ],
+                "additionalProperties": false,
+                "patternProperties": {
+                  "^x-": {}
+                },
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*://\\S+$"
+                  },
+                  "inject": {
+                    "type": "string",
+                    "enum": [
+                      "env",
+                      "file"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "description": "Explicit secret allowlist for this project."
+        }
+      }
+    }
+  }
+}

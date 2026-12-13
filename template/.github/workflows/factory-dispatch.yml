@@ -1,0 +1,133 @@
+name: Open Software Factory Dispatch
+run-name: "${{ inputs.automationId }} · ${{ inputs.repo }}${{ inputs.itemNumber != '0' && inputs.itemNumber != '' && format(' #{0}', inputs.itemNumber) || '' }} (${{ inputs.triggerType }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      automationId:
+        description: "Automation ID from automations/<name>.md"
+        required: true
+        type: string
+      repo:
+        description: "Target repository (owner/name)"
+        required: true
+        type: string
+      triggerType:
+        description: "Trigger source: manual | github | cron"
+        required: false
+        default: "manual"
+        type: string
+      event:
+        description: "GitHub event name when triggerType=github"
+        required: false
+        default: ""
+        type: string
+      label:
+        description: "Label name when triggerType=github"
+        required: false
+        default: ""
+        type: string
+      actorId:
+        description: "Numeric GitHub actor ID (overridden by github.actor_id on manual UI triggers)"
+        required: false
+        default: "0"
+        type: string
+      itemNumber:
+        description: "Optional GitHub issue or PR number"
+        required: false
+        default: "0"
+        type: string
+      deliveryId:
+        description: "Optional webhook delivery or cron tick correlation ID"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "osf-${{ inputs.repo }}-${{ inputs.automationId }}-${{ inputs.itemNumber }}"
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      automation_id: ${{ steps.resolve.outputs.automation_id }}
+      project: ${{ steps.resolve.outputs.project }}
+      repo: ${{ steps.resolve.outputs.repo }}
+      runtime: ${{ steps.resolve.outputs.runtime }}
+      runner_labels: ${{ steps.resolve.outputs.runner_labels }}
+      concurrency_group: ${{ steps.resolve.outputs.concurrency_group }}
+      approval_env: ${{ steps.resolve.outputs.approval_env }}
+      effective_actor_id: ${{ steps.resolve.outputs.effective_actor_id }}
+    steps:
+      - name: Checkout signed factory spec
+        uses: actions/checkout@v4
+
+      - name: Install osf CLI
+        env:
+          OSF_VERSION: v0.1.0
+        run: |
+          if ! command -v osf >/dev/null 2>&1; then
+            BASE_URL="https://github.com/ifokeev/open-software-factory/releases/download/$OSF_VERSION"
+            curl -fsSL -o /tmp/osf-linux-amd64 "$BASE_URL/osf-linux-amd64"
+            curl -fsSL -o /tmp/checksums.txt "$BASE_URL/checksums.txt"
+            (cd /tmp && grep '  osf-linux-amd64$' checksums.txt | sha256sum -c -)
+            sudo install -m 0755 /tmp/osf-linux-amd64 /usr/local/bin/osf
+            rm -f /tmp/osf-linux-amd64 /tmp/checksums.txt
+          fi
+
+      - name: Validate & resolve dispatch plan
+        id: resolve
+        run: |
+          ACTOR_ID="${{ inputs.triggerType == 'manual' && github.actor_id || inputs.actorId }}"
+          osf resolve-dispatch \
+            --factory-dir "${{ github.workspace }}" \
+            --automation "${{ inputs.automationId }}" \
+            --repo "${{ inputs.repo }}" \
+            --trigger-type "${{ inputs.triggerType }}" \
+            --event "${{ inputs.event }}" \
+            --label "${{ inputs.label }}" \
+            --actor-id "$ACTOR_ID" \
+            --item-number "${{ inputs.itemNumber }}" \
+            --github-output "$GITHUB_OUTPUT"
+
+  approve:
+    needs: [plan]
+    if: needs.plan.outputs.approval_env != ''
+    runs-on: ubuntu-latest
+    environment: ${{ needs.plan.outputs.approval_env }}
+    steps:
+      - name: Human approval recorded
+        run: echo "Approved automation ${{ needs.plan.outputs.automation_id }} for ${{ needs.plan.outputs.repo }}"
+
+  execute:
+    needs: [plan, approve]
+    if: always() && needs.plan.result == 'success' && (needs.approve.result == 'success' || needs.approve.result == 'skipped')
+    runs-on: ${{ fromJSON(needs.plan.outputs.runner_labels) }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout signed factory spec
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Execute automation via osf-run broker
+        run: |
+          osf-run \
+            --factory-dir "${{ github.workspace }}" \
+            --automation "${{ needs.plan.outputs.automation_id }}" \
+            --repo "${{ needs.plan.outputs.repo }}" \
+            --trigger-type "${{ inputs.triggerType }}" \
+            --event "${{ inputs.event }}" \
+            --label "${{ inputs.label }}" \
+            --actor-id "${{ needs.plan.outputs.effective_actor_id }}" \
+            --issue "${{ inputs.itemNumber }}" \
+            --delivery-id "${{ inputs.deliveryId }}" \
+            --clone-and-pr \
+            --verify-commit-sig \
+            --agent-user osf-agent \
+            --agent-auth-dir /home/osf-agent/.codex
