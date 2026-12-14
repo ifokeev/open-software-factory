@@ -12,8 +12,10 @@ osf <subcommand> [arguments] [flags]
 
 Scaffold a starter `osfs/0.1` factory repository (`AGENTS.md`, `.agents/skills/configure-factory/SKILL.md`, `factory.yaml`, `secrets/`, `triggers/`, `runtimes/local.yaml`, `automations/fix-issue.md`, `skills/` including `pr-hygiene` and `conventional-commits`, `.gitignore`, and `.github/workflows/`).
 
+When the `gh` CLI is installed and authenticated, `osf init` automatically populates `github.allowedActorIds` in `factory.yaml` with your permanent numeric GitHub user ID (`- <id> # <username>`), falling back to placeholder `12345` when offline or unauthenticated.
+
 ```bash
-osf init [dir] [--force]
+osf init [dir] [--force] [--no-gh-detect]
 ```
 
 | Flag / Arg | Default | Description |
@@ -21,6 +23,7 @@ osf init [dir] [--force]
 | `[dir]` | `.` | Positional target directory |
 | `--dir` | `""` | Optional named alternative to positional `[dir]` |
 | `--force` | `false` | Overwrite existing files in a non-empty directory |
+| `--no-gh-detect` | `false` | Skip auto-detecting `github.allowedActorIds` via `gh` CLI |
 
 ### `osf validate`
 

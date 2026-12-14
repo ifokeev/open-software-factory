@@ -61,7 +61,7 @@ func printUsage() {
 	fmt.Print(`Open Software Factory CLI (osfs/0.1)
 
 Usage:
-  osf init [dir] [--force]                 Scaffold a new starter factory repository
+  osf init [dir] [--force] [--no-gh-detect]  Scaffold a new starter factory repository
   osf validate [dir]                       Validate factory.yaml, secrets, triggers, runtimes, automations, and skills
   osf compile [dir] [--out manifest.json]  Compile deterministic routes & UTC crons for Cloudflare
   osf status [dir] [flags]                 Show automations, 24h UTC schedule, recent runs, and optional runtime health
@@ -96,6 +96,7 @@ func cmdInit(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	force := fs.Bool("force", false, "Overwrite files in a non-empty target directory")
 	dirFlag := fs.String("dir", "", "Target directory (optional positional alternative)")
+	noGHDetect := fs.Bool("no-gh-detect", false, "Skip auto-detecting github.allowedActorIds via gh CLI")
 	if err := fs.Parse(normalizeArgs(args, map[string]bool{"dir": true})); err != nil {
 		return err
 	}
@@ -106,14 +107,26 @@ func cmdInit(args []string) error {
 		target = fs.Arg(0)
 	}
 
-	created, err := scaffold.Init(target, *force)
+	res, err := scaffold.InitWithOptions(context.Background(), target, scaffold.InitOptions{
+		Force:      *force,
+		SkipDetect: *noGHDetect,
+	})
 	if err != nil {
 		return err
 	}
 	abs, _ := filepath.Abs(target)
-	fmt.Printf("Initialized factory starter in %s (%d files):\n", abs, len(created))
-	for _, f := range created {
+	fmt.Printf("Initialized factory starter in %s (%d files):\n", abs, len(res.Created))
+	for _, f := range res.Created {
 		fmt.Printf("  - %s\n", f)
+	}
+	if res.DetectedActor != nil {
+		if res.DetectedActor.Login != "" {
+			fmt.Printf("Populated github.allowedActorIds with %d (%s) via gh CLI.\n", res.DetectedActor.ID, res.DetectedActor.Login)
+		} else {
+			fmt.Printf("Populated github.allowedActorIds with %d via gh CLI.\n", res.DetectedActor.ID)
+		}
+	} else {
+		fmt.Println("Note: replace placeholder github.allowedActorIds (12345) in factory.yaml with your numeric GitHub ID (`gh api user --jq .id`).")
 	}
 	return nil
 }

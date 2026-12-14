@@ -55,7 +55,7 @@ Instead of storing a long-lived Personal Access Token in GitHub Secrets, create 
 4. Look up your numeric GitHub user ID and update `factory.yaml`:
 
 > [!TIP]
-> Run `gh api user --jq .id` (or `gh api users/<username> --jq .id` for collaborators) to get your permanent numeric `allowedActorIds` value. Open Software Factory requires numeric GitHub user IDs rather than usernames because GitHub usernames can be renamed and re-registered by someone else, whereas numeric user IDs are immutable.
+> `osf init` automatically populates `github.allowedActorIds` using `gh api user` whenever `gh` is installed and authenticated. You can also run `gh api user --jq .id` (or `gh api users/<username> --jq .id` for collaborators) manually. Open Software Factory requires numeric GitHub user IDs rather than usernames because GitHub usernames can be renamed and re-registered by someone else, whereas numeric user IDs are immutable.
 
 ```yaml
 # factory.yaml

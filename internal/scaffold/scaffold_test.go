@@ -1,8 +1,12 @@
 package scaffold
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ifokeev/open-software-factory/internal/spec"
@@ -56,4 +60,114 @@ func TestInitProducesValidCompilableTree(t *testing.T) {
 	if _, err := Init(dir, false); err == nil {
 		t.Fatal("expected Init to refuse non-empty directory without force")
 	}
+}
+
+func TestInitWithOptionsAutoPopulatesActorID(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my-factory")
+
+	res, err := InitWithOptions(context.Background(), dir, InitOptions{
+		DetectActor: func(context.Context) (*Actor, error) {
+			return &Actor{ID: 2017148, Login: "ifokeev"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("InitWithOptions failed: %v", err)
+	}
+	if res.DetectedActor == nil || res.DetectedActor.ID != 2017148 || res.DetectedActor.Login != "ifokeev" {
+		t.Fatalf("unexpected DetectedActor: %+v", res.DetectedActor)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "factory.yaml"))
+	if err != nil {
+		t.Fatalf("read factory.yaml: %v", err)
+	}
+	content := string(raw)
+	if !strings.Contains(content, "- 2017148 # ifokeev") {
+		t.Fatalf("expected factory.yaml to contain populated actor ID comment, got:\n%s", content)
+	}
+	if strings.Contains(content, "12345") {
+		t.Fatalf("expected placeholder 12345 to be replaced, got:\n%s", content)
+	}
+
+	tree, err := spec.ValidateDir(dir)
+	if err != nil {
+		t.Fatalf("populated template failed ValidateDir: %v", err)
+	}
+	if !slices.Equal(tree.Factory.GitHub.AllowedActorIds, []int64{2017148}) {
+		t.Fatalf("expected AllowedActorIds [2017148], got %v", tree.Factory.GitHub.AllowedActorIds)
+	}
+	manifest, err := spec.CompileManifest(tree)
+	if err != nil {
+		t.Fatalf("populated template failed CompileManifest: %v", err)
+	}
+	if !slices.Equal(manifest.AllowedActorIds, []int64{2017148}) {
+		t.Fatalf("expected manifest AllowedActorIds [2017148], got %v", manifest.AllowedActorIds)
+	}
+}
+
+func TestInitWithOptionsFallbackAndSanitization(t *testing.T) {
+	t.Run("fallback on detect error", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "fallback-factory")
+		res, err := InitWithOptions(context.Background(), dir, InitOptions{
+			DetectActor: func(context.Context) (*Actor, error) {
+				return nil, errors.New("not logged in")
+			},
+		})
+		if err != nil {
+			t.Fatalf("expected InitWithOptions to succeed on detect error: %v", err)
+		}
+		if res.DetectedActor != nil {
+			t.Fatalf("expected nil DetectedActor on error, got %+v", res.DetectedActor)
+		}
+		tree, err := spec.ValidateDir(dir)
+		if err != nil {
+			t.Fatalf("fallback template failed ValidateDir: %v", err)
+		}
+		if !slices.Equal(tree.Factory.GitHub.AllowedActorIds, []int64{12345}) {
+			t.Fatalf("expected placeholder AllowedActorIds [12345], got %v", tree.Factory.GitHub.AllowedActorIds)
+		}
+	})
+
+	t.Run("skip detect ignores DetectActor", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "skip-factory")
+		called := false
+		res, err := InitWithOptions(context.Background(), dir, InitOptions{
+			SkipDetect: true,
+			DetectActor: func(context.Context) (*Actor, error) {
+				called = true
+				return &Actor{ID: 999, Login: "should-not-run"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("InitWithOptions failed: %v", err)
+		}
+		if called {
+			t.Fatal("DetectActor should not be invoked when SkipDetect is true")
+		}
+		if res.DetectedActor != nil {
+			t.Fatalf("expected nil DetectedActor when skipped, got %+v", res.DetectedActor)
+		}
+	})
+
+	t.Run("sanitizes unsafe login characters", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "sanitize-factory")
+		res, err := InitWithOptions(context.Background(), dir, InitOptions{
+			DetectActor: func(context.Context) (*Actor, error) {
+				return &Actor{ID: 4242, Login: "alice\n    - 99999 # injected"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("InitWithOptions failed: %v", err)
+		}
+		if res.DetectedActor == nil || res.DetectedActor.Login != "alice-99999injected" {
+			t.Fatalf("unexpected sanitized Login: %+v", res.DetectedActor)
+		}
+		tree, err := spec.ValidateDir(dir)
+		if err != nil {
+			t.Fatalf("sanitized template failed ValidateDir: %v", err)
+		}
+		if !slices.Equal(tree.Factory.GitHub.AllowedActorIds, []int64{4242}) {
+			t.Fatalf("expected AllowedActorIds [4242] only, got %v", tree.Factory.GitHub.AllowedActorIds)
+		}
+	})
 }
