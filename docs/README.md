@@ -11,12 +11,13 @@ Documentation is organized by purpose so you can jump straight to a conceptual o
 
 - [GitHub Control Plane Setup](./github-setup.md) — Harden your private factory repository, create the scoped Target-Repo GitHub App, configure target branch rulesets, and add optional Environment approval gates.
 - [Runtimes & VM Provisioning](./runtimes.md) — Set up local (OrbStack/Lima) or remote (Hetzner/Terraform) Ubuntu VMs and manage them with `osf runtime bootstrap`, `status`, and `revoke`.
+- [Secrets Configuration](./secrets.md) — Configure `secrets/<id>.yaml` providers (1Password, SOPS + age, env, Vault, AWS/GCP, Bitwarden, OS Keychain), wire `factory.yaml` URIs, and test locally.
 - [Cloudflare Ingress Setup](./cloudflare-setup.md) — Deploy the `cloudflare-ingress/` Worker using the `cf` CLI, configure secrets, wire GitHub webhooks, and automate CI deployments.
 - [Headscale Setup](./headscale-setup.md) — *(Optional)* Deploy a private WireGuard control server micro-VPS with Caddy TLS, one-way ACLs, and continuous R2 SQLite backups.
 
 ## Reference
 
-- [`osfs/0.1` Spec Reference](./spec-reference.md) — Every field in `factory.yaml`, `runtimes/*.yaml`, `automations/*.md`, `skills/*/SKILL.md`, all 8 secret providers, `runner-policy.yaml`, and `manifest.json`.
+- [`osfs/0.1` Spec Reference](./spec-reference.md) — Every field in `factory.yaml`, `secrets/*.yaml`, `triggers/*.yaml`, `runtimes/*.yaml`, `automations/*.md`, `skills/*/SKILL.md`, all 8 secret providers, `runner-policy.yaml`, and `manifest.json`.
 - [CLI Reference](./cli-reference.md) — Subcommands, flags, and defaults for `osf` and `osf-run`.
 
 ## Recommended Rollout Path

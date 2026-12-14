@@ -29,12 +29,14 @@ Your private factory repository is the single source of truth. Signed commits to
 
 ```text
 my-factory/
+├── AGENTS.md                    # Operator assistant instructions for this control repo
+├── .agents/skills/              # Local config skill (configure-factory) for editing YAML/MD specs
 ├── factory.yaml                 # Projects, allowed actors, GitHub App & defaults
 ├── secrets/                     # Provider specs (*.yaml) & SOPS *.enc.yaml (no plaintext)
 ├── triggers/                    # Shared Cloudflare webhooks & UTC cron schedules
 ├── runtimes/local.yaml          # Registered VM host, harnesses, runner labels, project allowlist
 ├── automations/fix-issue.md     # Markdown prompt + named trigger refs (triggers/*.yaml / manual)
-├── skills/                      # Global skills (pr-hygiene, conventional-commits; repo-local wins)
+├── skills/                      # Global target-repo skills (pr-hygiene, conventional-commits; repo-local wins)
 └── .github/workflows/           # validate-factory.yml, factory-dispatch.yml, deploy-ingress.yml
 ```
 
@@ -124,6 +126,7 @@ Full guides and schemas live in [docs/](./docs/README.md):
 | **Concepts** | [Security Model](./docs/security.md) | Visual secret-boundary map, `secrets/` validation, `/etc/osf/runner-policy.yaml`, and adversarial tests |
 | **How-to** | [GitHub Control Plane Setup](./docs/github-setup.md) | Private repo hardening, Target-Repo GitHub App, branch rulesets, and Environments |
 | **How-to** | [Runtimes & VM Provisioning](./docs/runtimes.md) | Local (OrbStack/Lima) and remote VPS setup, `osf runtime bootstrap|status|revoke` |
+| **How-to** | [Secrets Configuration](./docs/secrets.md) | Configure `secrets/*.yaml` backends (1Password, SOPS, Vault, etc.) and `factory.yaml` URIs |
 | **How-to** | [Cloudflare Ingress Setup](./docs/cloudflare-setup.md) | Deploying `cloudflare-ingress/` with `cf` CLI, secrets, webhooks, and CI sync |
 | **How-to** | [Headscale Setup](./docs/headscale-setup.md) | Optional micro-VPS overlay network, gray-cloud DNS, asymmetric ACLs, and R2 backups |
 | **Reference** | [`osfs/0.1` Spec Reference](./docs/spec-reference.md) | Complete schema reference for `factory.yaml`, runtimes, automations, skills, and providers |

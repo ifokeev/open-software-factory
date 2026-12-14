@@ -10,7 +10,7 @@ osf <subcommand> [arguments] [flags]
 
 ### `osf init`
 
-Scaffold a starter `osfs/0.1` factory repository (`factory.yaml`, `secrets/`, `triggers/`, `runtimes/local.yaml`, `automations/fix-issue.md`, `skills/` including `pr-hygiene` and `conventional-commits`, `.gitignore`, and `.github/workflows/`).
+Scaffold a starter `osfs/0.1` factory repository (`AGENTS.md`, `.agents/skills/configure-factory/SKILL.md`, `factory.yaml`, `secrets/`, `triggers/`, `runtimes/local.yaml`, `automations/fix-issue.md`, `skills/` including `pr-hygiene` and `conventional-commits`, `.gitignore`, and `.github/workflows/`).
 
 ```bash
 osf init [dir] [--force]

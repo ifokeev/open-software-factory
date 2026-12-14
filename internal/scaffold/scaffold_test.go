@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -38,6 +39,17 @@ func TestInitProducesValidCompilableTree(t *testing.T) {
 		if sk.Name != slug || sk.Description == "" || sk.Body == "" {
 			t.Fatalf("unexpected starter skill metadata for %q: %+v", slug, sk)
 		}
+	}
+
+	// Operator-facing local assistant instructions/skills must be scaffolded on disk
+	// without leaking into global target-repo tree.Skills.
+	for _, rel := range []string{"AGENTS.md", filepath.Join(".agents", "skills", "configure-factory", "SKILL.md")} {
+		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
+			t.Fatalf("expected starter operator file %s to exist: %v", rel, err)
+		}
+	}
+	if _, leaked := tree.Skills["configure-factory"]; leaked {
+		t.Fatal("operator skill configure-factory must not be loaded into global target-repo tree.Skills")
 	}
 
 	// Refuses non-empty dir without --force.

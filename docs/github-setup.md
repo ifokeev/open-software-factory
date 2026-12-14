@@ -27,9 +27,16 @@ Configure your private factory repository, a scoped Target-Repo GitHub App with 
    - Set **Workflow permissions** to **Read repository contents and packages permissions**.
    - Never register organization-wide self-hosted runners; bind runners strictly to `myorg/my-factory`.
 
-## 2. Create the Target-Repo GitHub App
+## 2. Create Your Own Target-Repo GitHub App
 
-Instead of storing a long-lived Personal Access Token in GitHub Secrets, create a private GitHub App whose private key stays in 1Password (or another [secret provider](./spec-reference.md#secret-providers)):
+<p align="center">
+  <img src="./assets/github-app-setup.png" alt="Self-hosted Target-Repo GitHub App flow: 01 YOUR GITHUB ACCOUNT Private GitHub App (installed on selected repos, Contents, Issues and PRs only, no Actions/Workflows access) to 02 YOUR SECRET VAULT Store .pem Key (1Password, SOPS, Vault, wired via appPrivateKeyRef) to 03 VM BROKER Mint 1h Token (scoped to 1 target repo, verifies numeric actor ID, hidden from osf-agent) to 04 TARGET REPO Draft PR Only (factory/* branch guard, blocks .github/workflows, human reviews and merges)" width="100%" />
+</p>
+
+> [!NOTE]
+> Open Software Factory is **100% self-hosted**—there is no shared central GitHub App operated by a third party. You create your own private GitHub App inside your own GitHub account or organization, install it only on the target repositories allowed in `factory.yaml`, and keep its `.pem` key inside your own [secret provider](./secrets.md) (never in GitHub Secrets or Cloudflare).
+
+Instead of storing a long-lived Personal Access Token in GitHub Secrets, create a private GitHub App whose private key stays in 1Password (or another [secret provider](./secrets.md)):
 
 1. Go to **GitHub Settings → Developer settings → GitHub Apps → New GitHub App**:
    - **Name:** `my-factory-worker`
@@ -48,14 +55,15 @@ Instead of storing a long-lived Personal Access Token in GitHub Secrets, create 
 4. Look up your numeric GitHub user ID and update `factory.yaml`:
 
 > [!TIP]
-> Run `gh api user --jq .id` to retrieve your numeric `allowedActorIds` value.
+> Run `gh api user --jq .id` (or `gh api users/<username> --jq .id` for collaborators) to get your permanent numeric `allowedActorIds` value. Open Software Factory requires numeric GitHub user IDs rather than usernames because GitHub usernames can be renamed and re-registered by someone else, whereas numeric user IDs are immutable.
 
 ```yaml
 # factory.yaml
 github:
   appId: "123456"
   appPrivateKeyRef: "op-gh-app://app/private-key"
-  allowedActorIds: [2017148]
+  allowedActorIds:
+    - 2017148 # your-github-username
   branchPrefix: "factory/"
   draftPrOnly: true
 ```
