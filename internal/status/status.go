@@ -23,7 +23,7 @@ var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month 
 
 // runTitlePattern parses factory-dispatch.yml run-name strings:
 // "<automationId> · <repo>[ #<itemNumber>] (<triggerType>)"
-var runTitlePattern = regexp.MustCompile(`^([^\s·]+)\s+·\s+([^\s(]+?)(?:\s+#(\d+))?\s+\((github|cron|manual)\)$`)
+var runTitlePattern = regexp.MustCompile(`^([^\s·]+)\s+·\s+([^\s(]+?)(?:\s+#(\d+))?\s+\((webhook|cron|manual)\)$`)
 
 // Options configures `osf status`.
 type Options struct {
@@ -162,6 +162,11 @@ func ComputeUpcomingRuns(tree *spec.FactoryTree, now time.Time, window time.Dura
 		for _, trig := range auto.Triggers {
 			if trig.Type != "cron" {
 				continue
+			}
+			if trig.Name != "" {
+				if td, ok := tree.Triggers[trig.Name]; ok && !td.IsEnabled() {
+					continue
+				}
 			}
 			sched, err := cronParser.Parse(trig.Cron)
 			if err != nil {
@@ -610,13 +615,24 @@ func summarizeTriggers(triggers []spec.Trigger) string {
 	for _, t := range triggers {
 		switch t.Type {
 		case "cron":
-			parts = append(parts, "cron("+t.Cron+")")
-		case "github":
-			if t.Label != "" {
-				parts = append(parts, t.Event+":"+t.Label)
+			if t.Name != "" {
+				parts = append(parts, "cron:"+t.Name)
 			} else {
-				parts = append(parts, t.Event)
+				parts = append(parts, "cron("+t.Cron+")")
 			}
+		case "webhook":
+			src := t.Name
+			if src == "" {
+				src = t.Source
+			}
+			label := "webhook:" + src
+			if t.Event != "" {
+				label += ":" + t.Event
+			}
+			if t.Label != "" {
+				label += "[" + t.Label + "]"
+			}
+			parts = append(parts, label)
 		default:
 			parts = append(parts, t.Type)
 		}

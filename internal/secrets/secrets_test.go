@@ -32,9 +32,9 @@ func TestResolveProjectSecretsAndCleanup(t *testing.T) {
 
 	runner := &mockCmdRunner{
 		reply: map[string]string{
-			"op read --no-newline op://factory-payments-dev/test-db/url":               "postgres://app:supersecret@db/prod",
-			`sops -d --extract ["certs"]["dev-pem"] ./secrets/dev.enc.yaml`:             "-----BEGIN TEST-----\nABC\n-----END TEST-----\n",
-			"security find-generic-password -s osf-dev-key1 -a acct1 -w":                "keychain-secret-xyz\n",
+			"op read --no-newline op://factory-payments-dev/test-db/url":                                                "postgres://app:supersecret@db/prod",
+			`sops -d --extract ["certs"]["dev-pem"] ./secrets/dev.enc.yaml`:                                             "-----BEGIN TEST-----\nABC\n-----END TEST-----\n",
+			"security find-generic-password -s osf-dev-key1 -a acct1 -w":                                                "keychain-secret-xyz\n",
 			"aws secretsmanager get-secret-value --region us-east-1 --secret-id p/k --query SecretString --output text": "aws-secret-999\n",
 		},
 	}
@@ -148,9 +148,9 @@ func TestRedactingWriterAcrossChunksAndEncodings(t *testing.T) {
 func TestExtendedSecretProvidersBitwardenVaultGCP(t *testing.T) {
 	runner := &mockCmdRunner{
 		reply: map[string]string{
-			"bws secret list proj-uuid-1 --output json":                                                    `[{"key":"API_KEY","value":"bws-val-1"},{"key":"OTHER","value":"ignored"}]`,
-			"vault kv get -address=https://vault.internal:8200 -mount=kv -field=token factory/dev/github":   "hvs.vault-token-1\n",
-			"gcloud secrets versions access latest --project=gcp-proj-1 --secret=osf-dev-db-pass":          "gcp-secret-val\n",
+			"bws secret list proj-uuid-1 --output json":                                                   `[{"key":"API_KEY","value":"bws-val-1"},{"key":"OTHER","value":"ignored"}]`,
+			"vault kv get -address=https://vault.internal:8200 -mount=kv -field=token factory/dev/github": "hvs.vault-token-1\n",
+			"gcloud secrets versions access latest --project=gcp-proj-1 --secret=osf-dev-db-pass":         "gcp-secret-val\n",
 		},
 	}
 

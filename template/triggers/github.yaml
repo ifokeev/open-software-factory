@@ -1,0 +1,7 @@
+type: webhook
+provider: github
+enabled: true
+description: "GitHub App webhook ingress on Cloudflare (/webhooks/github)"
+auth:
+  type: hmac-sha256
+  secretBinding: GITHUB_WEBHOOK_SECRET

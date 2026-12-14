@@ -148,10 +148,6 @@ github:
   allowedActorIds: [11111]
   branchPrefix: "factory/"
   draftPrOnly: true
-secretProviders:
-  envp:
-    type: env
-    prefix: "OSF_"
 projects:
   app:
     repo: "org/app"
@@ -160,6 +156,17 @@ defaults:
   harness: codex
   timeout: 15m
   maxConcurrentRuns: 1
+`), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "secrets"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "secrets/envp.yaml"), []byte(`type: env
+prefix: "OSF_"
+`), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "triggers"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "triggers/github.yaml"), []byte(`type: webhook
+provider: github
+auth:
+  type: hmac-sha256
+  secretBinding: GITHUB_WEBHOOK_SECRET
 `), 0o644)
 	_ = os.MkdirAll(filepath.Join(dir, "runtimes"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "runtimes/vm.yaml"), []byte(`location: remote
@@ -181,7 +188,7 @@ enabled: true
 project: app
 concurrency: queue
 triggers:
-  - type: github
+  - name: github
     event: issue_labeled
     label: "autopilot"
 ---
@@ -195,9 +202,9 @@ Fix issue safely.
 
 	// Forged dispatch cases blocked at ResolveDispatch:
 	for _, forged := range []spec.DispatchRequest{
-		{AutomationID: "nonexistent", Repo: "org/app", TriggerType: "github", Event: "issue_labeled", Label: "autopilot", ActorID: 11111},
-		{AutomationID: "fix-issue", Repo: "org/other-repo", TriggerType: "github", Event: "issue_labeled", Label: "autopilot", ActorID: 11111},
-		{AutomationID: "fix-issue", Repo: "org/app", TriggerType: "github", Event: "issue_labeled", Label: "autopilot", ActorID: 999999},
+		{AutomationID: "nonexistent", Repo: "org/app", TriggerType: "webhook", WebhookSource: "github", Event: "issue_labeled", Label: "autopilot", ActorID: 11111},
+		{AutomationID: "fix-issue", Repo: "org/other-repo", TriggerType: "webhook", WebhookSource: "github", Event: "issue_labeled", Label: "autopilot", ActorID: 11111},
+		{AutomationID: "fix-issue", Repo: "org/app", TriggerType: "webhook", WebhookSource: "github", Event: "issue_labeled", Label: "autopilot", ActorID: 999999},
 		{AutomationID: "fix-issue", Repo: "org/app", TriggerType: "cron", ActorID: 11111},
 	} {
 		if _, err := spec.ResolveDispatch(tree, forged); err == nil {
@@ -224,7 +231,9 @@ Fix issue safely.
 
 	client := &githubapp.Client{BaseURL: srv.URL}
 	if _, err := client.VerifyEvent(context.Background(), "tok", githubapp.EventVerifyRequest{
-		TriggerType:     "github",
+		TriggerType:     "webhook",
+		WebhookSource:   "github",
+		WebhookProvider: "github",
 		Automation:      tree.Automations["fix-issue"],
 		Repo:            "org/app",
 		Event:           "issue_labeled",
@@ -430,6 +439,124 @@ func TestSecurity_CloudInitZeroSecretsAudit(t *testing.T) {
 		}
 		if match := forbiddenInterpolations.FindString(string(raw)); match != "" {
 			t.Fatalf("cloud-init template %s embeds forbidden secret interpolation %q", tplPath, match)
+		}
+	}
+}
+
+func TestSecurity_CompiledManifestZeroKnowledgeAudit(t *testing.T) {
+	dir := t.TempDir()
+	writeSec := func(rel, body string) {
+		p := filepath.Join(dir, rel)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+
+	writeSec("factory.yaml", `schemaVersion: "osfs/0.1"
+name: zk-audit
+github:
+  appId: "777"
+  appPrivateKeyRef: "op-vault://github-app/pem-key"
+  allowedActorIds: [2017148]
+  branchPrefix: "factory/"
+  draftPrOnly: true
+projects:
+  payments:
+    repo: "org/payments"
+    defaultRuntime: prod-vm
+    secrets:
+      STRIPE_SECRET_KEY: "op-vault://stripe/live-key"
+      SOPS_SIGNING_KEY:
+        ref: "sops-keys://prod/signing"
+        inject: file
+defaults:
+  harness: codex
+  timeout: 30m
+  maxConcurrentRuns: 1
+`)
+	writeSec("secrets/op-vault.yaml", `type: 1password
+vault: "SENSITIVE_OP_VAULT_NAME"
+`)
+	writeSec("secrets/sops-keys.yaml", `type: sops
+file: "secrets/prod.enc.yaml"
+`)
+	writeSec("secrets/prod.enc.yaml", `prod:
+  signing: ENC[AES256_GCM,data:abc,iv:def,tag:ghi,type:str]
+sops:
+  age:
+    - recipient: age1example
+`)
+	writeSec("triggers/github.yaml", `type: webhook
+provider: github
+auth:
+  type: hmac-sha256
+  secretBinding: GITHUB_WEBHOOK_SECRET
+`)
+	writeSec("runtimes/prod-vm.yaml", `location: remote
+os: linux
+arch: x86_64
+slots: 4
+isolation: vm
+runnerLabels: ["self-hosted", "linux", "prod-vm"]
+harnesses:
+  codex:
+    command: "/opt/bin/codex-secret-wrapper"
+    authMode: subscription
+    sandboxMode: workspace-write
+projects: [payments]
+ssh:
+  host: "10.99.88.77"
+  user: "internal-ssh-admin"
+  transport: ssh
+`)
+	writeSec("automations/triage.md", `---
+project: payments
+concurrency: queue
+triggers:
+  - name: github
+    event: issue_labeled
+    label: autopilot
+---
+CONFIDENTIAL_AUTOMATION_PROMPT
+`)
+	writeSec("skills/pr-hygiene/SKILL.md", `---
+name: pr-hygiene
+description: Keep diffs clean
+---
+CONFIDENTIAL_SKILL_BODY
+`)
+
+	tree, err := spec.ValidateDir(dir)
+	if err != nil {
+		t.Fatalf("ValidateDir: %v", err)
+	}
+	manifest, err := spec.CompileManifest(tree)
+	if err != nil {
+		t.Fatalf("CompileManifest: %v", err)
+	}
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	rawStr := string(raw)
+
+	for _, forbidden := range []string{
+		"op-vault",
+		"sops-keys",
+		"SENSITIVE_OP_VAULT_NAME",
+		"prod.enc.yaml",
+		"STRIPE_SECRET_KEY",
+		"SOPS_SIGNING_KEY",
+		"appPrivateKeyRef",
+		"10.99.88.77",
+		"internal-ssh-admin",
+		"/opt/bin/codex-secret-wrapper",
+		"CONFIDENTIAL_AUTOMATION_PROMPT",
+		"CONFIDENTIAL_SKILL_BODY",
+	} {
+		if strings.Contains(rawStr, forbidden) {
+			t.Fatalf("manifest leaked forbidden sensitive token %q:\n%s", forbidden, rawStr)
 		}
 	}
 }

@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - "factory.yaml"
+      - "secrets/*.yaml"
+      - "triggers/*.yaml"
       - "runtimes/*.yaml"
       - "automations/*.md"
       - "cloudflare-ingress/**"

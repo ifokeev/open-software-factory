@@ -7,10 +7,16 @@ function escapeHTML(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export function renderDashboardHTML(factoryName: string, controlRepo: string, operatorEmail: string): string {
+export function renderDashboardHTML(
+  factoryName: string,
+  controlRepo: string,
+  operatorEmail: string,
+  specSha256 = "",
+): string {
   const safeFactory = escapeHTML(factoryName || "open-software-factory");
   const safeRepo = escapeHTML(controlRepo || "");
   const safeEmail = escapeHTML(operatorEmail || "operator");
+  const safeSpecShort = escapeHTML(specSha256 ? specSha256.slice(0, 8) : "");
   const actionsHref = /^[^/\s]+\/[^/\s]+$/.test(controlRepo)
     ? `https://github.com/${encodeURI(controlRepo)}/actions/workflows/factory-dispatch.yml`
     : "https://github.com";
@@ -293,12 +299,74 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
       font-variant-numeric: tabular-nums;
     }
 
-    /* Asymmetric 7fr / 5fr Workspace Grid */
+    /* Asymmetric 7fr / 5fr Workspace Grid & 2-col Infrastructure Grid */
+    .split-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-4);
+      margin-bottom: var(--space-4);
+    }
     .main-grid {
       display: grid;
       grid-template-columns: 7fr 5fr;
       gap: var(--space-4);
       margin-bottom: var(--space-4);
+    }
+    .manifest-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 14px;
+      margin-bottom: var(--space-4);
+      padding: 11px 20px;
+      background: var(--surface-container);
+      border: 1px solid var(--outline-variant);
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .manifest-strip-item strong {
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .manifest-strip-dot {
+      color: var(--outline);
+    }
+    .inventory-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-6);
+    }
+    .inventory-col + .inventory-col {
+      border-left: 1px solid var(--outline-variant);
+      padding-left: var(--space-6);
+    }
+    .inventory-heading {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-muted);
+      margin-bottom: var(--space-3);
+    }
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: var(--space-2);
+    }
+    .hint-box {
+      margin-top: var(--space-3);
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: var(--surface-container-low);
+      border: 1px dashed var(--outline);
+      font-size: 12px;
+      color: var(--ink-muted);
+      line-height: 1.4;
     }
     .card {
       background: var(--surface-container);
@@ -529,7 +597,10 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
     }
     @media (max-width: 960px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .split-grid { grid-template-columns: 1fr; }
       .main-grid { grid-template-columns: 1fr; }
+      .inventory-grid { grid-template-columns: 1fr; gap: var(--space-4); }
+      .inventory-col + .inventory-col { border-left: none; border-top: 1px solid var(--outline-variant); padding-left: 0; padding-top: var(--space-4); }
     }
     @media (max-width: 520px) {
       .kpi-grid { grid-template-columns: 1fr; }
@@ -555,6 +626,8 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
           <span>${safeRepo || "control-repo"}</span>
           <span>/</span>
           <span>${safeEmail}</span>
+          <span>/</span>
+          <span id="spec-hash">${safeSpecShort ? "spec #" + safeSpecShort : "spec -"}</span>
           <span>/</span>
           <span id="utc-clock">UTC --:--</span>
         </div>
@@ -585,16 +658,20 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
 
     <div id="error-banner" class="banner" role="status" aria-live="polite"></div>
 
+    <section id="manifest-strip" class="manifest-strip reveal" aria-label="Manifest Inventory Strip">
+      <span>Loading compiled manifest overview...</span>
+    </section>
+
     <section class="kpi-grid reveal" aria-label="Overview Metrics">
+      <div class="kpi-card">
+        <div class="kpi-label">Runtimes Online</div>
+        <div class="kpi-value" id="kpi-runtimes">-</div>
+        <div class="kpi-sub" id="kpi-runtimes-sub">Checking runner status</div>
+      </div>
       <div class="kpi-card">
         <div class="kpi-label">Automations</div>
         <div class="kpi-value" id="kpi-automations">-</div>
         <div class="kpi-sub" id="kpi-automations-sub">Loading inventory</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Scheduled Next 24h</div>
-        <div class="kpi-value" id="kpi-scheduled">-</div>
-        <div class="kpi-sub">UTC cron triggers</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Active &amp; Waiting</div>
@@ -602,9 +679,32 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
         <div class="kpi-sub" id="kpi-active-sub">Checking workflow queue</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Recent Runs</div>
-        <div class="kpi-value" id="kpi-recent">-</div>
-        <div class="kpi-sub" id="kpi-recent-sub">Latest workflow dispatches</div>
+        <div class="kpi-label">Scheduled Next 24h</div>
+        <div class="kpi-value" id="kpi-scheduled">-</div>
+        <div class="kpi-sub">UTC cron triggers</div>
+      </div>
+    </section>
+
+    <section class="split-grid reveal" aria-label="Runtimes and Triggers">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Runtimes</h2>
+          <span class="card-note" id="runtimes-note"></span>
+        </div>
+        <div id="runtimes-list" class="feed-list">
+          <div class="empty">Loading runtime inventory...</div>
+        </div>
+        <div id="runtimes-hint" class="hint-box" style="display:none;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Triggers</h2>
+          <span class="card-note" id="triggers-note"></span>
+        </div>
+        <div id="triggers-list" class="feed-list">
+          <div class="empty">Loading trigger inventory...</div>
+        </div>
       </div>
     </section>
 
@@ -619,7 +719,7 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
             <button class="chip active" data-filter="all" type="button" aria-pressed="true"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>All</span></button>
             <button class="chip" data-filter="enabled" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Enabled</span></button>
             <button class="chip" data-filter="cron" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Cron</span></button>
-            <button class="chip" data-filter="github" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>GitHub</span></button>
+            <button class="chip" data-filter="webhook" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Webhook</span></button>
             <button class="chip" data-filter="manual" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Manual</span></button>
             <button class="chip" data-filter="disabled" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Disabled</span></button>
           </div>
@@ -672,11 +772,42 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
 
       <div class="card">
         <div class="card-header">
-          <h2 class="card-title">Ingress Guard Activity</h2>
+          <h2 class="card-title">Webhook & Cron Logs</h2>
           <span class="card-note" id="ingress-note"></span>
         </div>
+        <div class="toolbar" style="margin-bottom:var(--space-2);">
+          <div class="chips" id="log-filter-chips" role="group" aria-label="Filter webhook and cron logs">
+            <button class="chip active" data-log-filter="all" type="button" aria-pressed="true"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>All</span></button>
+            <button class="chip" data-log-filter="webhooks" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Webhooks</span></button>
+            <button class="chip" data-log-filter="cron" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Cron</span></button>
+            <button class="chip" data-log-filter="rejected" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Rejected</span></button>
+          </div>
+        </div>
         <div id="ingress-list" class="feed-list">
-          <div class="empty">Loading ingress telemetry...</div>
+          <div class="empty">Loading webhook & cron logs...</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card reveal" aria-label="Zero-Knowledge Manifest Inventory">
+      <div class="card-header">
+        <h2 class="card-title">Manifest Inventory</h2>
+        <span class="card-note">Zero-knowledge Cloudflare snapshot</span>
+      </div>
+      <div class="inventory-grid">
+        <div class="inventory-col">
+          <div class="inventory-heading" id="projects-heading">Projects</div>
+          <div id="projects-list" class="feed-list">
+            <div class="empty">Loading projects...</div>
+          </div>
+        </div>
+        <div class="inventory-col">
+          <div class="inventory-heading" id="secrets-heading">Secrets (Zero-Knowledge)</div>
+          <div id="secrets-summary"></div>
+        </div>
+        <div class="inventory-col">
+          <div class="inventory-heading" id="skills-heading">Global Skills</div>
+          <div id="skills-list"></div>
         </div>
       </div>
     </section>
@@ -686,6 +817,7 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
     (() => {
       let currentData = null;
       let activeFilter = "all";
+      let activeLogFilter = "all";
       let searchTerm = "";
       let autoRefresh = true;
       let timerId = null;
@@ -783,8 +915,15 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
       }
 
       function formatTrigger(t) {
-        if (t.type === "cron") return "cron: " + (t.cron || "");
-        if (t.type === "github") return t.label ? t.event + " (" + t.label + ")" : (t.event || "github");
+        if (t.type === "cron") {
+          return t.name ? "cron:" + t.name + " (" + (t.cron || "") + ")" : "cron: " + (t.cron || "");
+        }
+        if (t.type === "webhook") {
+          const src = t.name || t.source || "webhook";
+          const evt = t.event ? ":" + t.event : "";
+          const lbl = t.label ? " (" + t.label + ")" : "";
+          return "webhook:" + src + evt + lbl;
+        }
         return t.type;
       }
 
@@ -912,31 +1051,70 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
         }
       }
 
+      function matchesLogFilter(ev) {
+        if (activeLogFilter === "all") return true;
+        if (activeLogFilter === "cron") return ev.kind === "cron_dispatched";
+        if (activeLogFilter === "webhooks") return ev.kind !== "cron_dispatched";
+        if (activeLogFilter === "rejected") {
+          return ev.kind === "webhook_rejected" || ev.kind === "webhook_rate_limited" || ev.kind === "webhook_ignored" || ev.kind === "webhook_duplicate";
+        }
+        return true;
+      }
+
+      function formatLogTimestamp(ts) {
+        const d = new Date(ts);
+        if (Number.isNaN(d.getTime())) return "-";
+        return d.toISOString().slice(11, 19) + " UTC";
+      }
+
       function renderIngress(data) {
         const list = document.getElementById("ingress-list");
         list.textContent = "";
-        const ing = data.ingress || { totalDispatched: 0, totalDuplicates: 0, totalRateLimited: 0, totalCronDispatched: 0, recentEvents: [] };
+        const ing = data.ingress || {
+          totalDispatched: 0,
+          totalDuplicates: 0,
+          totalRateLimited: 0,
+          totalRejected: 0,
+          totalIgnored: 0,
+          totalCronDispatched: 0,
+          recentEvents: [],
+        };
         document.getElementById("ingress-note").textContent =
-          ing.totalDispatched + " dispatched · " + ing.totalDuplicates + " deduped · " + ing.totalRateLimited + " limited";
+          ing.totalDispatched + " webhook · " + ing.totalCronDispatched + " cron · " +
+          (ing.totalRejected + ing.totalRateLimited) + " blocked";
 
-        const events = ing.recentEvents || [];
+        const events = (ing.recentEvents || []).filter(matchesLogFilter);
         if (events.length === 0) {
-          list.appendChild(el("div", "empty", "No recent webhook or cron dispatches recorded."));
+          list.appendChild(el("div", "empty", "No matching webhook or cron log entries."));
           return;
         }
-        for (const ev of events.slice(0, 15)) {
+        for (const ev of events.slice(0, 25)) {
           const row = el("div", "list-row");
           const left = document.createElement("div");
-          left.appendChild(el("div", "mono", ev.automationId + " · " + ev.repo));
-          left.appendChild(el("div", "muted", ev.detail));
+          const topLine = document.createElement("div");
+          topLine.style.display = "flex";
+          topLine.style.alignItems = "center";
+          topLine.style.gap = "6px";
+          topLine.style.flexWrap = "wrap";
+          const srcLabel = ev.source || (ev.kind === "cron_dispatched" ? "cron" : "webhook");
+          topLine.appendChild(el("span", "pill pill-neutral", srcLabel));
+          const title = ev.automationId && ev.automationId !== "-"
+            ? ev.automationId + (ev.repo && ev.repo !== "-" ? " · " + ev.repo : "")
+            : (ev.repo && ev.repo !== "-" ? ev.repo : srcLabel);
+          topLine.appendChild(el("span", "mono", title));
+          left.appendChild(topLine);
+          const metaText = ev.detail + (ev.deliveryId ? " · id:" + ev.deliveryId.slice(0, 14) : "");
+          left.appendChild(el("div", "muted", metaText));
 
           const right = document.createElement("div");
           right.style.textAlign = "right";
           let cls = "pill pill-neutral";
           if (ev.kind === "webhook_dispatched" || ev.kind === "cron_dispatched") cls = "pill pill-green";
-          else if (ev.kind === "webhook_rate_limited") cls = "pill pill-red";
-          right.appendChild(el("span", cls, ev.kind.replace("webhook_", "").replace("_", " ")));
-          right.appendChild(el("div", "muted", relTime(ev.ts)));
+          else if (ev.kind === "webhook_rate_limited" || ev.kind === "webhook_rejected") cls = "pill pill-red";
+          else if (ev.kind === "webhook_duplicate" || ev.kind === "webhook_ignored") cls = "pill pill-yellow";
+          const pillLabel = ev.kind === "cron_dispatched" ? "cron" : ev.kind.replace("webhook_", "").replace("_", " ");
+          right.appendChild(el("span", cls, pillLabel));
+          right.appendChild(el("div", "muted mono", formatLogTimestamp(ev.ts)));
           row.append(left, right);
           list.appendChild(row);
         }
@@ -954,23 +1132,250 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
         }
       }
 
+      function renderManifestStrip(data) {
+        const strip = document.getElementById("manifest-strip");
+        strip.textContent = "";
+        const c = data.counts || {};
+        const inv = data.inventory || { secretProvidersCount: 0, secretProviderTypes: [], projectSecretsCount: 0, globalSkills: [], allowedActorsCount: 0 };
+        const typesText = inv.secretProviderTypes && inv.secretProviderTypes.length > 0 ? inv.secretProviderTypes.join(", ") : "none";
+        const parts = [
+          { num: String(c.projectsTotal ?? 0), label: " Projects" },
+          { num: String(c.runtimesTotal ?? 0), label: " Runtimes" },
+          { num: String(c.triggersTotal ?? 0), label: " Triggers (" + (c.webhooksTotal ?? 0) + "w · " + (c.cronsTotal ?? 0) + "c)" },
+          { num: String(inv.secretProvidersCount ?? 0), label: " Secret Providers (" + typesText + " · " + (inv.projectSecretsCount ?? 0) + " refs)" },
+          { num: String((inv.globalSkills || []).length), label: " Skills" },
+          { num: String(c.allowedActorsTotal ?? inv.allowedActorsCount ?? 0), label: " Actors" },
+        ];
+        parts.forEach((p, idx) => {
+          if (idx > 0) {
+            strip.appendChild(el("span", "manifest-strip-dot", "·"));
+          }
+          const item = el("span", "manifest-strip-item");
+          item.appendChild(el("strong", "", p.num));
+          item.appendChild(document.createTextNode(p.label));
+          strip.appendChild(item);
+        });
+      }
+
+      function runtimePill(status) {
+        if (status === "online") return el("span", "pill pill-green", "online");
+        if (status === "busy") return el("span", "pill pill-blue", "busy");
+        if (status === "offline") return el("span", "pill pill-red", "offline");
+        return el("span", "pill pill-neutral", "unknown");
+      }
+
+      function renderRuntimes(data) {
+        const list = document.getElementById("runtimes-list");
+        const hintEl = document.getElementById("runtimes-hint");
+        list.textContent = "";
+        const items = data.runtimes || [];
+        const c = data.counts || {};
+        if (data.runnerStatusSource === "github") {
+          document.getElementById("runtimes-note").textContent =
+            ((c.runtimesOnline ?? 0) + (c.runtimesBusy ?? 0)) + "/" + items.length + " live";
+        } else {
+          document.getElementById("runtimes-note").textContent = items.length + " configured";
+        }
+
+        if (data.runnerStatusHint) {
+          hintEl.textContent = data.runnerStatusHint;
+          hintEl.style.display = "block";
+        } else {
+          hintEl.style.display = "none";
+        }
+
+        if (items.length === 0) {
+          list.appendChild(el("div", "empty", "No runtimes compiled into manifest.json."));
+          return;
+        }
+
+        for (const rt of items) {
+          const row = el("div", "list-row");
+          const left = document.createElement("div");
+          const head = document.createElement("div");
+          head.style.display = "flex";
+          head.style.alignItems = "center";
+          head.style.gap = "8px";
+          head.appendChild(el("strong", "", rt.name));
+          head.appendChild(el("span", "pill pill-neutral", rt.location));
+          left.appendChild(head);
+
+          const harnessText = (rt.harnesses || []).map((h) => h.name + " (" + h.authMode + ")").join(", ");
+          left.appendChild(el("div", "muted mono", rt.os + "/" + rt.arch + " · " + rt.isolation + " · " + rt.slots + " slots"));
+          left.appendChild(el("div", "muted", (harnessText ? harnessText + " · " : "") + "projects: " + (rt.projects || []).join(", ")));
+
+          const right = document.createElement("div");
+          right.style.textAlign = "right";
+          right.appendChild(runtimePill(rt.status));
+          let sub = "status unavailable";
+          if (data.runnerStatusSource === "github") {
+            if (rt.runnersTotal === 0) {
+              sub = "0 runners registered";
+            } else if (rt.status === "busy") {
+              sub = rt.runnersBusy + "/" + rt.runnersOnline + " busy";
+            } else {
+              sub = rt.runnersOnline + "/" + rt.runnersTotal + " online";
+            }
+          }
+          right.appendChild(el("div", "muted mono", sub));
+          row.append(left, right);
+          list.appendChild(row);
+        }
+      }
+
+      function renderTriggers(data) {
+        const list = document.getElementById("triggers-list");
+        list.textContent = "";
+        const items = data.triggers || [];
+        const enabledCount = items.filter((t) => t.enabled).length;
+        document.getElementById("triggers-note").textContent = enabledCount + "/" + items.length + " enabled";
+
+        if (items.length === 0) {
+          list.appendChild(el("div", "empty", "No triggers declared in manifest.json."));
+          return;
+        }
+
+        for (const t of items) {
+          const row = el("div", "list-row");
+          const left = document.createElement("div");
+          const head = document.createElement("div");
+          head.style.display = "flex";
+          head.style.alignItems = "center";
+          head.style.gap = "8px";
+          head.appendChild(el("strong", "", t.id));
+          head.appendChild(el("span", "pill pill-neutral", t.type));
+          left.appendChild(head);
+
+          if (t.type === "webhook") {
+            left.appendChild(el("div", "muted mono", "POST " + (t.routePath || "/webhooks/" + t.id) + (t.provider ? " · " + t.provider : "")));
+          } else {
+            left.appendChild(el("div", "muted mono", (t.cron || "") + " UTC"));
+          }
+          const usage = (t.usedByAutomations || 0) + (t.usedByAutomations === 1 ? " automation" : " automations");
+          left.appendChild(el("div", "muted", usage + (t.rateLimitPerHour ? " · " + t.rateLimitPerHour + "/hr cap" : "")));
+
+          const right = document.createElement("div");
+          right.style.textAlign = "right";
+          if (!t.enabled) {
+            right.appendChild(el("span", "pill pill-neutral", "disabled"));
+          } else if (t.type === "webhook") {
+            if (t.secretBound === true) {
+              right.appendChild(el("span", "pill pill-green", "secret bound"));
+            } else if (t.secretBound === false) {
+              right.appendChild(el("span", "pill pill-red", "missing secret"));
+            } else {
+              right.appendChild(el("span", "pill pill-green", "enabled"));
+            }
+          } else {
+            right.appendChild(el("span", "pill pill-green", "active"));
+          }
+
+          if (t.type === "webhook" && t.secretBinding) {
+            right.appendChild(el("div", "muted mono", t.authType || "hmac-sha256"));
+          } else if (t.nextScheduledAt) {
+            right.appendChild(el("div", "muted mono", "next " + countdown(t.nextScheduledAt)));
+          }
+          row.append(left, right);
+          list.appendChild(row);
+        }
+      }
+
+      function renderInventory(data) {
+        const projects = data.projects || [];
+        const inv = data.inventory || { secretProvidersCount: 0, secretProviderTypes: [], projectSecretsCount: 0, globalSkills: [], allowedActorsCount: 0 };
+
+        document.getElementById("projects-heading").textContent = "Projects (" + projects.length + ")";
+        const pList = document.getElementById("projects-list");
+        pList.textContent = "";
+        if (projects.length === 0) {
+          pList.appendChild(el("div", "empty", "No projects compiled."));
+        } else {
+          for (const p of projects) {
+            const row = el("div", "list-row");
+            row.style.padding = "8px 0";
+            const left = document.createElement("div");
+            left.appendChild(el("strong", "", p.id));
+            left.appendChild(el("div", "muted mono", p.repo));
+            const right = document.createElement("div");
+            right.style.textAlign = "right";
+            right.appendChild(el("div", "mono", p.defaultRuntime));
+            right.appendChild(el("div", "muted", p.secretCount + (p.secretCount === 1 ? " secret ref" : " secret refs")));
+            row.append(left, right);
+            pList.appendChild(row);
+          }
+        }
+
+        const sContainer = document.getElementById("secrets-summary");
+        sContainer.textContent = "";
+        sContainer.appendChild(
+          el("div", "mono", inv.secretProvidersCount + " providers · " + inv.projectSecretsCount + " project refs"),
+        );
+        const typeRow = el("div", "pill-row");
+        if (inv.secretProviderTypes && inv.secretProviderTypes.length > 0) {
+          for (const t of inv.secretProviderTypes) {
+            typeRow.appendChild(el("span", "pill pill-neutral", t));
+          }
+        } else {
+          typeRow.appendChild(el("span", "muted", "No secret providers declared"));
+        }
+        sContainer.appendChild(typeRow);
+        const zkNote = el("div", "muted", "Zero vault names, URIs, or values stored on Cloudflare.");
+        zkNote.style.marginTop = "10px";
+        sContainer.appendChild(zkNote);
+
+        const skills = inv.globalSkills || [];
+        document.getElementById("skills-heading").textContent = "Global Skills (" + skills.length + ")";
+        const kContainer = document.getElementById("skills-list");
+        kContainer.textContent = "";
+        if (skills.length === 0) {
+          kContainer.appendChild(el("div", "empty", "No global skills configured."));
+        } else {
+          const skillRow = el("div", "pill-row");
+          for (const slug of skills) {
+            skillRow.appendChild(el("span", "pill pill-neutral", slug));
+          }
+          kContainer.appendChild(skillRow);
+          const ovNote = el("div", "muted", "Staged read-only (0444); repo-local skills override matching slugs.");
+          ovNote.style.marginTop = "10px";
+          kContainer.appendChild(ovNote);
+        }
+      }
+
       function renderAll(data) {
         currentData = data;
         document.getElementById("utc-clock").textContent = "UTC " + (data.generatedAt || "").slice(11, 16);
+        if (data.specSha256) {
+          document.getElementById("spec-hash").textContent = "spec #" + data.specSha256.slice(0, 8);
+        }
         showBanner(data.githubError ? formatGitHubError(data.githubError) : "");
 
         const c = data.counts;
+        if (data.runnerStatusSource === "github") {
+          const ready = (c.runtimesOnline ?? 0) + (c.runtimesBusy ?? 0);
+          document.getElementById("kpi-runtimes").textContent = String(ready) + "/" + String(c.runtimesTotal ?? 0);
+          const offlinePart = c.runtimesOffline > 0 ? " · " + c.runtimesOffline + " offline" : "";
+          document.getElementById("kpi-runtimes-sub").textContent = (c.runtimesOnline ?? 0) + " idle · " + (c.runtimesBusy ?? 0) + " busy" + offlinePart;
+        } else {
+          document.getElementById("kpi-runtimes").textContent = String(c.runtimesTotal ?? 0);
+          document.getElementById("kpi-runtimes-sub").textContent =
+            data.runnerStatusSource === "permission_required" ? "Grant Administration: Read-only" : "Runner status unavailable";
+        }
+
         document.getElementById("kpi-automations").textContent = String(c.automationsEnabled) + "/" + String(c.automationsTotal);
-        document.getElementById("kpi-automations-sub").textContent = String(c.automationsEnabled) + " enabled across factory";
-        document.getElementById("kpi-scheduled").textContent = String(c.scheduledNext24h);
+        document.getElementById("kpi-automations-sub").textContent =
+          String(c.automationsEnabled) + " enabled · " + String(c.projectsTotal ?? 0) + " projects";
         document.getElementById("kpi-active").textContent = String(c.activeRuns + c.waitingApprovalRuns);
         document.getElementById("kpi-active-sub").textContent = c.waitingApprovalRuns + " waiting approval · " + c.activeRuns + " running";
-        document.getElementById("kpi-recent").textContent = String(c.recentRuns);
+        document.getElementById("kpi-scheduled").textContent = String(c.scheduledNext24h);
 
+        renderManifestStrip(data);
+        renderRuntimes(data);
+        renderTriggers(data);
         renderAutomations(data);
         renderSchedule(data);
         renderRuns(data);
         renderIngress(data);
+        renderInventory(data);
       }
 
       async function loadOverview() {
@@ -994,6 +1399,18 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
           elBtn.setAttribute("aria-pressed", String(isMatch));
         }
         if (currentData) renderAutomations(currentData);
+      });
+
+      document.getElementById("log-filter-chips").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-log-filter]");
+        if (!btn) return;
+        activeLogFilter = btn.getAttribute("data-log-filter") || "all";
+        for (const elBtn of document.querySelectorAll("#log-filter-chips .chip")) {
+          const isMatch = elBtn === btn;
+          elBtn.classList.toggle("active", isMatch);
+          elBtn.setAttribute("aria-pressed", String(isMatch));
+        }
+        if (currentData) renderIngress(currentData);
       });
 
       document.getElementById("search-input").addEventListener("input", (e) => {

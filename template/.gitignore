@@ -1,3 +1,7 @@
 manifest.json
 .DS_Store
 .env
+secrets/*.env
+secrets/*.key
+secrets/*.pem
+secrets/*.plaintext.*

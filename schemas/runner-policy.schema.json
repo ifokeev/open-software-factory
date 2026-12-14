@@ -21,17 +21,21 @@
   "properties": {
     "schemaVersion": {
       "type": "string",
-      "const": "osfs/0.1"
+      "const": "osfs/0.1",
+      "description": "Spec version matching `factory.yaml`."
     },
     "runtimeName": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Registered runtime name (`runtimes/<name>.yaml`)."
     },
     "controlRepo": {
       "type": "string",
-      "pattern": "^[^/\\s]+/[^/\\s]+$"
+      "pattern": "^[^/\\s]+/[^/\\s]+$",
+      "description": "Expected private GitHub factory control repo (`owner/name`)."
     },
     "allowedRepos": {
       "type": "array",
+      "description": "Exact target repositories (`owner/name`) permitted on this VM.",
       "minItems": 1,
       "uniqueItems": true,
       "items": {
@@ -41,6 +45,7 @@
     },
     "allowedActorIds": {
       "type": "array",
+      "description": "Immutable numeric GitHub user IDs allowed to trigger runs.",
       "minItems": 1,
       "uniqueItems": true,
       "items": {
@@ -60,17 +65,21 @@
       "description": "Map of harness name to exact allowed binary path or command."
     },
     "workdirRoot": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Containment root directory for cloned target repositories."
     },
     "branchPrefix": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Required PR branch prefix enforced on push."
     },
     "draftPrOnly": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Enforce Draft PR creation without merging."
     },
     "specSha256": {
       "type": "string",
-      "pattern": "^[0-9a-fA-F]{64}$"
+      "pattern": "^[0-9a-fA-F]{64}$",
+      "description": "Expected SHA-256 fingerprint of signed factory spec files for drift detection."
     }
   },
   "$defs": {

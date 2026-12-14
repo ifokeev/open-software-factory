@@ -13,17 +13,27 @@ on:
         required: true
         type: string
       triggerType:
-        description: "Trigger source: manual | github | cron"
+        description: "Trigger source: manual | webhook | cron"
         required: false
         default: "manual"
         type: string
+      webhookSource:
+        description: "Trigger filename stem under triggers/<source>.yaml when triggerType=webhook"
+        required: false
+        default: ""
+        type: string
       event:
-        description: "GitHub event name when triggerType=github"
+        description: "Webhook event name when triggerType=webhook"
         required: false
         default: ""
         type: string
       label:
-        description: "Label name when triggerType=github"
+        description: "Optional label name when triggerType=webhook (github provider)"
+        required: false
+        default: ""
+        type: string
+      externalId:
+        description: "Optional bounded external reference ID when triggerType=webhook"
         required: false
         default: ""
         type: string
@@ -47,7 +57,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: "osf-${{ inputs.repo }}-${{ inputs.automationId }}-${{ inputs.itemNumber }}"
+  group: "osf-${{ inputs.repo }}-${{ inputs.automationId }}-${{ inputs.itemNumber != '0' && inputs.itemNumber != '' && inputs.itemNumber || inputs.externalId || '0' }}"
   cancel-in-progress: false
 
 jobs:
@@ -89,8 +99,10 @@ jobs:
             --automation "${{ inputs.automationId }}" \
             --repo "${{ inputs.repo }}" \
             --trigger-type "${{ inputs.triggerType }}" \
+            --webhook-source "${{ inputs.webhookSource }}" \
             --event "${{ inputs.event }}" \
             --label "${{ inputs.label }}" \
+            --external-id "${{ inputs.externalId }}" \
             --actor-id "$ACTOR_ID" \
             --item-number "${{ inputs.itemNumber }}" \
             --github-output "$GITHUB_OUTPUT"
@@ -122,8 +134,10 @@ jobs:
             --automation "${{ needs.plan.outputs.automation_id }}" \
             --repo "${{ needs.plan.outputs.repo }}" \
             --trigger-type "${{ inputs.triggerType }}" \
+            --webhook-source "${{ inputs.webhookSource }}" \
             --event "${{ inputs.event }}" \
             --label "${{ inputs.label }}" \
+            --external-id "${{ inputs.externalId }}" \
             --actor-id "${{ needs.plan.outputs.effective_actor_id }}" \
             --issue "${{ inputs.itemNumber }}" \
             --delivery-id "${{ inputs.deliveryId }}" \

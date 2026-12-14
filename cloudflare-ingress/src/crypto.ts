@@ -66,7 +66,22 @@ function constantTimeEqual32(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-export async function signGitHubWebhook(secret: string, body: Uint8Array): Promise<string> {
+async function constantTimeCompareStrings(a: string, b: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  // Hash both values to fixed 32-byte SHA-256 digests before constant-time compare.
+  const [digestA, digestB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  return constantTimeEqual32(new Uint8Array(digestA), new Uint8Array(digestB));
+}
+
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return toHex(new Uint8Array(digest));
+}
+
+export async function signHmacSha256(secret: string, body: Uint8Array, prefix = ""): Promise<string> {
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
@@ -76,7 +91,43 @@ export async function signGitHubWebhook(secret: string, body: Uint8Array): Promi
     ["sign"],
   );
   const sig = await crypto.subtle.sign("HMAC", key, body);
-  return `sha256=${toHex(new Uint8Array(sig))}`;
+  return `${prefix}${toHex(new Uint8Array(sig))}`;
+}
+
+export async function verifyHmacSha256(
+  secret: string,
+  body: Uint8Array,
+  signatureHeader: string | null,
+  prefix = "",
+): Promise<boolean> {
+  if (!secret || !signatureHeader) {
+    return false;
+  }
+  const normalizedHeader = signatureHeader.trim();
+  if (prefix && !normalizedHeader.startsWith(prefix)) {
+    return false;
+  }
+  const expected = await signHmacSha256(secret, body, prefix);
+  return constantTimeCompareStrings(normalizedHeader, expected);
+}
+
+export async function verifyBearerToken(
+  secret: string,
+  authHeaderValue: string | null,
+): Promise<boolean> {
+  if (!secret || !authHeaderValue) {
+    return false;
+  }
+  const trimmed = authHeaderValue.trim();
+  const token = trimmed.toLowerCase().startsWith("bearer ") ? trimmed.slice(7).trim() : trimmed;
+  if (!token) {
+    return false;
+  }
+  return constantTimeCompareStrings(token, secret);
+}
+
+export async function signGitHubWebhook(secret: string, body: Uint8Array): Promise<string> {
+  return signHmacSha256(secret, body, "sha256=");
 }
 
 export async function verifyGitHubSignature(
@@ -84,15 +135,5 @@ export async function verifyGitHubSignature(
   body: Uint8Array,
   signatureHeader: string | null,
 ): Promise<boolean> {
-  if (!secret || !signatureHeader || !signatureHeader.startsWith("sha256=")) {
-    return false;
-  }
-  const expected = await signGitHubWebhook(secret, body);
-  const enc = new TextEncoder();
-  // Hash both header strings to fixed 32-byte SHA-256 digests before constant-time compare.
-  const [providedDigest, expectedDigest] = await Promise.all([
-    crypto.subtle.digest("SHA-256", enc.encode(signatureHeader)),
-    crypto.subtle.digest("SHA-256", enc.encode(expected)),
-  ]);
-  return constantTimeEqual32(new Uint8Array(providedDigest), new Uint8Array(expectedDigest));
+  return verifyHmacSha256(secret, body, signatureHeader, "sha256=");
 }

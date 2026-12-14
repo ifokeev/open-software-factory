@@ -6,26 +6,30 @@ Canonical JSON Schema Draft 2020-12 definitions live in [../schemas/](../schemas
 
 | Path | Role | Schema |
 | --- | --- | --- |
-| `factory.yaml` | Root config: GitHub App, allowed actors, secret providers, projects, defaults, optional mesh | [factory.schema.json](../schemas/factory.schema.json) |
+| `factory.yaml` | Root config: GitHub App, allowed actors, projects, defaults, optional mesh | [factory.schema.json](../schemas/factory.schema.json) |
+| `secrets/<id>.yaml` | Scoped secret provider definitions (zero plaintext credentials) | [secret-provider.schema.json](../schemas/secret-provider.schema.json) |
+| `secrets/*.enc.yaml` | Optional Git-committed SOPS-encrypted files (validated to require `sops:` + `ENC[...]`) | — |
+| `triggers/<name>.yaml` | Reusable Cloudflare webhooks (`type: webhook`) & UTC crons (`type: cron`) | [trigger.schema.json](../schemas/trigger.schema.json) |
 | `runtimes/<name>.yaml` | Registered VM execution hosts, harness binaries, runner labels, allowed projects | [runtime.schema.json](../schemas/runtime.schema.json) |
 | `automations/<id>.md` | YAML frontmatter (triggers, project, concurrency) + Markdown prompt body | [automation.schema.json](../schemas/automation.schema.json) |
 | `skills/<slug>/SKILL.md` | Global skills staged read-only into `CODEX_HOME/skills` when not overridden locally | — |
-| `manifest.json` | Compiled secret-free routing & cron schedule consumed by Cloudflare Ingress | [manifest.schema.json](../schemas/manifest.schema.json) |
+| `manifest.json` | Compiled secret-free webhooks, routing & cron schedule consumed by Cloudflare Ingress | [manifest.schema.json](../schemas/manifest.schema.json) |
 | `/etc/osf/runner-policy.yaml` | Host-immutable policy written by `osf runtime bootstrap` and enforced by `osf-run` | [runner-policy.schema.json](../schemas/runner-policy.schema.json) |
 
 ## `factory.yaml`
 
 Top-level keys:
 
-| Key | Required | Description |
-| --- | --- | --- |
-| `schemaVersion` | Yes | Must be `"osfs/0.1"`. |
-| `name` | Yes | Non-empty factory name. |
-| `github` | Yes | `allowedActorIds` (required non-empty array of positive GitHub user IDs), `branchPrefix` (default `"factory/"`), `draftPrOnly` (default `true`), plus optional `appId` and `appPrivateKeyRef` (`<provider-id>://<path>`). |
-| `secretProviders` | Yes | Map of provider IDs (`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`) to scoped provider configurations. At least 1 entry is required. |
-| `projects` | Yes | Map of project IDs (`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`) to target repositories (`owner/name`), `defaultRuntime`, and optional `secrets` allowlist. |
-| `defaults` | Yes | `harness` (string), `timeout` (Go duration string like `30m` or `1h`), `maxConcurrentRuns` (integer `>= 1`). |
-| `mesh` | No | Optional `controlUrl` (empty string for Tailscale Free, HTTPS URL for Headscale) and `operatorGroup` (e.g. `group:operators`). |
+<!-- BEGIN:SCHEMA_TABLE factory.schema.json -->
+| Key | Type / Values | Required | Description |
+| --- | --- | --- | --- |
+| `schemaVersion` | `osfs/0.1` | Yes | Open Software Factory Spec version. |
+| `name` | string | Yes | Human-readable factory name. |
+| `github` | object | Yes | Control-plane GitHub App settings, actor allowlist (`allowedActorIds`), branch prefix, and Draft PR guardrails. |
+| `projects` | object | Yes | Target repositories managed by this factory. |
+| `defaults` | object | Yes | Default harness, timeout, and concurrency cap inherited by automations. |
+| `mesh` | object | No | Optional Tailscale Free or self-hosted Headscale overlay configuration. |
+<!-- END:SCHEMA_TABLE -->
 
 ### Project Secrets Syntax (`projects.<id>.secrets`)
 
@@ -62,43 +66,102 @@ All secret references use `<provider-id>://<path>` and cannot escape the provide
 | `vault` | `mount`, `prefix` | `address` | `vault kv get -mount=<mount> -field=<field> <prefix>/<path>` (use `<path>#<field>`, defaults to field `value`) |
 | `gcp-secret-manager` | `projectId`, `prefix` | — | `gcloud secrets versions access latest --project=<projectId> --secret="<prefix><path-with-dashes>"` |
 
+## `secrets/` (`secrets/<id>.yaml` & `secrets/*.enc.yaml`)
+
+Each provider file under `secrets/<id>.yaml` defines one scoped backend referenced by `<id>://<path>` URIs in `factory.yaml`. Plaintext `.env`, `.key`, `.pem`, or unencrypted files in `secrets/` are rejected by `osf validate`. Any `secrets/*.enc.yaml` file must contain a top-level `sops:` encryption metadata block and `ENC[...]` encrypted leaf values.
+
+<!-- BEGIN:SCHEMA_TABLE secret-provider.schema.json -->
+| Key | Type / Values | Required | Description |
+| --- | --- | --- | --- |
+| `description` | string | No | Optional human-readable description of this secret provider. |
+| `type` | `1password`, `sops`, `os-keychain`, `env`, `aws-secrets-manager`, `bitwarden`, `vault`, `gcp-secret-manager` | Yes | Secret backend type (zero plaintext credentials stored in YAML). |
+| `vault` | string | If `type=1password` | 1Password vault ceiling (required for type=1password). |
+| `file` | string | If `type=sops` | Encrypted SOPS file path (required for type=sops). |
+| `servicePrefix` | string | If `type=os-keychain` | OS keychain service prefix ceiling (required for type=os-keychain). |
+| `prefix` | string | If `type=env`, `type=aws-secrets-manager`, `type=vault`, `type=gcp-secret-manager` | Environment variable or secret prefix ceiling (required for env, aws-secrets-manager, vault, and gcp-secret-manager). |
+| `region` | string | If `type=aws-secrets-manager` | AWS region (required for type=aws-secrets-manager). |
+| `projectId` | string | If `type=bitwarden`, `type=gcp-secret-manager` | Project ID ceiling (required for type=bitwarden and type=gcp-secret-manager). |
+| `mount` | string | If `type=vault` | KV secrets engine mount path (required for type=vault). |
+| `address` | string | No | Optional Vault server URL (e.g. https://vault.internal:8200). |
+<!-- END:SCHEMA_TABLE -->
+
+## `triggers/<name>.yaml`
+
+Defines one Cloudflare trigger entry—either a webhook endpoint (`POST /webhooks/<name>`) or a shared UTC cron schedule. The filename stem becomes `<name>` (`manual` is reserved for built-in GitHub Actions manual dispatch and `triggers/manual.yaml` is rejected):
+
+<!-- BEGIN:SCHEMA_TABLE trigger.schema.json -->
+| Key | Type / Values | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `webhook`, `cron` | Yes | Trigger execution mode managed by Cloudflare Ingress. |
+| `enabled` | boolean (default `true`) | No | When false, this trigger is suppressed across Cloudflare ingress, UTC cron ticks, and manifests. |
+| `description` | string | No | Optional human-readable summary of this trigger. |
+| `cron` | string | If `type=cron` | 5-field UTC cron expression (required when type=cron). |
+| `provider` | `generic`, `github` | If `type=webhook` | Webhook payload parser and security preset (required when type=webhook). |
+| `auth` | object | If `type=webhook` | Webhook signature/token verification referencing a Cloudflare Worker secret binding (`auth.secretBinding`). |
+| `deliveryIdHeader` | string | No | Header used for IngressGuardDO deduplication (generic webhook only; defaults to body SHA-256). |
+| `eventHeader` | string | No | HTTP header supplying the short event string (generic webhook only). |
+| `eventField` | string | No | Dotted JSON path supplying the short event string (generic webhook only). Pattern: `^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)*$`. |
+| `externalIdField` | string | No | Dotted JSON path extracting a bounded reference ID (generic webhook only). Pattern: `^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)*$`. |
+| `rateLimitPerHour` | integer (>= 1) | No | Optional hourly IngressGuardDO rate limit override for this webhook trigger. |
+<!-- END:SCHEMA_TABLE -->
+
 ## `runtimes/<name>.yaml`
 
 Defines one execution VM. The filename stem becomes `<name>`.
 
-| Key | Required | Allowed values / format |
-| --- | --- | --- |
-| `description` | No | Freeform string. |
-| `location` | Yes | `"local"` or `"remote"`. |
-| `os` | Yes | `"linux"` or `"macos"`. |
-| `arch` | Yes | `"arm64"` or `"x86_64"`. |
-| `slots` | Yes | Integer `>= 1`. |
-| `isolation` | Yes | `"vm"`, `"container"`, or `"dedicated-user"`. |
-| `runnerLabels` | Yes | Non-empty unique string list (used for GitHub Actions `runs-on`). |
-| `harnesses` | Yes | Map of harness name (`codex`, `claude-code`, etc.) to `{command, authMode: subscription|api-key, sandboxMode: read-only|workspace-write|danger-full-access, model?}`. |
-| `projects` | Yes | Non-empty unique list of project IDs permitted to execute on this runtime. |
-| `ssh` | No | Optional `{host?, user?, transport?: auto|ssh|orb|lima}`. |
+<!-- BEGIN:SCHEMA_TABLE runtime.schema.json -->
+| Key | Type / Values | Required | Description |
+| --- | --- | --- | --- |
+| `description` | string | No | Optional human-readable description of this execution host. |
+| `location` | `local`, `remote` | Yes | Whether the runner runs locally (OrbStack/Lima) or on a remote VPS. |
+| `os` | `linux`, `macos` | Yes | Target VM operating system. |
+| `arch` | `arm64`, `x86_64` | Yes | CPU architecture (`arm64` or `x86_64`). |
+| `slots` | integer (>= 1) | Yes | Concurrent execution slots on this runtime host. |
+| `isolation` | `vm`, `container`, `dedicated-user` | Yes | OS isolation boundary mode. |
+| `runnerLabels` | array of string | Yes | Unique GitHub Actions `runs-on` labels matching this runtime. |
+| `harnesses` | object | Yes | Map of harness names (`codex`, `claude-code`, etc.) to `{command, authMode, sandboxMode, model?}`. |
+| `projects` | array of string | Yes | Explicit allowlist of project IDs permitted to execute on this runtime. |
+| `ssh` | object | No | Optional SSH/OrbStack/Lima transport coordinates (`{host?, user?, transport?}`). |
+<!-- END:SCHEMA_TABLE -->
 
 ## `automations/<id>.md`
 
 Consists of YAML frontmatter delimited by `---` followed by the Markdown task prompt.
 
-| Frontmatter key | Required | Description |
-| --- | --- | --- |
-| `enabled` | No | Boolean (default `true`). |
-| `project` | Yes | Key in `factory.yaml` `projects`. |
-| `runtime` | No | Overrides `project.defaultRuntime`. |
-| `harness` | No | Overrides `defaults.harness`. |
-| `concurrency` | Yes | `"queue"`, `"cancel"`, or `"ignore"`. |
-| `timeout` | No | Overrides `defaults.timeout` (`30m`, `1h`, etc.). |
-| `approvalEnvironment` | No | GitHub Environment name paused before execution for human review. |
-| `triggers` | Yes | Non-empty list of trigger objects (see below). |
+<!-- BEGIN:SCHEMA_TABLE automation.schema.json -->
+| Key | Type / Values | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean (default `true`) | No | When false, this automation is omitted from active routes and UTC crons. |
+| `project` | string | Yes | Project ID key declared in `factory.yaml`. |
+| `runtime` | string | No | Optional runtime filename stem overriding `project.defaultRuntime`. |
+| `harness` | string | No | Optional CLI harness name overriding `defaults.harness`. |
+| `concurrency` | `queue`, `cancel`, `ignore` | Yes | Per-target concurrency policy. |
+| `timeout` | string | No | Optional Go duration override (e.g. `30m`, `1h`). Pattern: `^([0-9]+(\.[0-9]+)?(ms\|s\|m\|h))+$`. |
+| `approvalEnvironment` | string | No | GitHub Environment name pausing between `plan` and `execute` for human review (required for generic webhooks unless `trustCloudflareHmac: true`). |
+| `trustCloudflareHmac` | boolean (default `false`) | No | Explicit opt-out allowing generic Cloudflare webhooks to execute without approvalEnvironment. |
+| `triggers` | array | Yes | Non-empty list of trigger names (`triggers/<name>.yaml` or `manual`) or `{name, event?, label?}` filter objects. |
+<!-- END:SCHEMA_TABLE -->
 
-Supported trigger objects:
+Supported `triggers` entries in `automations/<id>.md`:
 
-- `type: cron`: requires `cron` (5-field UTC expression); forbids `event` and `label`.
-- `type: github`: requires `event` (`issue_labeled`, `issue_comment_created`, `pr_review_submitted`, or `push`), optional `label`; forbids `cron`.
-- `type: manual`: forbids `cron`, `event`, and `label`.
+- **Shorthand string** (for shared cron schedules, unfiltered webhooks, or built-in manual runs):
+  ```yaml
+  triggers:
+    - weekday-morning    # triggers/weekday-morning.yaml
+    - deploy-hook        # triggers/deploy-hook.yaml
+    - manual             # built-in workflow_dispatch
+  ```
+- **Filter object** (for webhook endpoints that filter by `event` and optional `label`):
+  ```yaml
+  triggers:
+    - name: github       # triggers/github.yaml
+      event: issue_labeled
+      label: "autopilot"
+    - name: sentry       # triggers/sentry.yaml
+      event: issue.created
+  ```
+  - `event` and `label` are forbidden on `cron` and `manual` triggers.
+  - `label` is forbidden on `provider: generic` webhook triggers.
 
 ## `skills/<slug>/SKILL.md`
 
@@ -115,5 +178,38 @@ At run time, if the target repository contains `.agents/skills/<slug>`, `.codex/
 
 ## Host Policy (`/etc/osf/runner-policy.yaml`) & `manifest.json`
 
-- **Runner policy** ([runner-policy.schema.json](../schemas/runner-policy.schema.json)): Written by `osf runtime bootstrap` (`0644 root:root`) with `runtimeName`, optional `controlRepo`, `allowedRepos`, `allowedActorIds`, `allowedHarnesses`, `workdirRoot`, `branchPrefix`, `draftPrOnly`, and `specSha256`.
-- **Compiled manifest** ([manifest.schema.json](../schemas/manifest.schema.json)): Produced by `osf compile` with `schemaVersion`, `factoryName`, `allowedActorIds`, `routes`, `cronJobs`, and optional `automations` metadata (`id`, `enabled`, `project`, `repo`, `runtime`, `harness`, `concurrency`, `timeout`, optional `approvalEnvironment`, and `triggers`). Contains zero prompts or secrets.
+- **Runner policy** ([runner-policy.schema.json](../schemas/runner-policy.schema.json)): Written by `osf runtime bootstrap` (`0644 root:root`) and enforced by `osf-run` before launching any harness:
+
+<!-- BEGIN:SCHEMA_TABLE runner-policy.schema.json -->
+| Key | Type / Values | Required | Description |
+| --- | --- | --- | --- |
+| `schemaVersion` | `osfs/0.1` | Yes | Spec version matching `factory.yaml`. |
+| `runtimeName` | string | Yes | Registered runtime name (`runtimes/<name>.yaml`). |
+| `controlRepo` | string | No | Expected private GitHub factory control repo (`owner/name`). Pattern: `^[^/\s]+/[^/\s]+$`. |
+| `allowedRepos` | array of string | Yes | Exact target repositories (`owner/name`) permitted on this VM. |
+| `allowedActorIds` | array of integer | Yes | Immutable numeric GitHub user IDs allowed to trigger runs. |
+| `allowedHarnesses` | object | Yes | Map of harness name to exact allowed binary path or command. |
+| `workdirRoot` | string | Yes | Containment root directory for cloned target repositories. |
+| `branchPrefix` | string | Yes | Required PR branch prefix enforced on push. |
+| `draftPrOnly` | boolean | Yes | Enforce Draft PR creation without merging. |
+| `specSha256` | string | No | Expected SHA-256 fingerprint of signed factory spec files for drift detection. Pattern: `^[0-9a-fA-F]{64}$`. |
+<!-- END:SCHEMA_TABLE -->
+
+- **Compiled manifest** ([manifest.schema.json](../schemas/manifest.schema.json)): Produced by `osf compile` with zero prompts, vaults, URIs, SSH coordinates, or secret values:
+
+<!-- BEGIN:SCHEMA_TABLE manifest.schema.json -->
+| Key | Type / Values | Required | Description |
+| --- | --- | --- | --- |
+| `schemaVersion` | `osfs/0.1` | Yes | Spec version compiled by `osf compile`. |
+| `factoryName` | string | Yes | Factory display name from `factory.yaml`. |
+| `allowedActorIds` | array of integer | Yes | Numeric GitHub user IDs allowed to initiate webhook dispatches. |
+| `webhooks` | array of object | Yes | Enabled webhook ingress sources compiled from triggers/*.yaml (binding names only, zero secrets). |
+| `routes` | array of object | Yes | Compiled webhook routing entries matching incoming requests to automations. |
+| `cronJobs` | array of object | Yes | Compiled 5-field UTC cron schedule entries dispatched on Worker minute ticks. |
+| `automations` | array of object | No | Metadata for all declared automations (enabled, disabled, manual-only). Contains zero prompts or secrets. |
+| `specSha256` | string | No | Deterministic SHA-256 fingerprint of signed factory configuration files. Pattern: `^[a-f0-9]{64}$`. |
+| `triggers` | array of object | No | All declared triggers from triggers/*.yaml (enabled and disabled; secret binding names only). |
+| `runtimes` | array of object | No | Zero-knowledge runtime inventory (excludes SSH hosts, users, and CLI commands). |
+| `projects` | array of object | No | Zero-knowledge project inventory (excludes secret names and provider URIs). |
+| `inventory` | object | No | Zero-knowledge aggregate counts across secrets, skills, and actors. |
+<!-- END:SCHEMA_TABLE -->

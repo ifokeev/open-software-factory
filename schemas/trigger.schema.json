@@ -1,0 +1,281 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-software-factory.dev/schemas/osfs-0.1/trigger.schema.json",
+  "title": "triggers/<name>.yaml (osfs/0.1)",
+  "description": "Cloudflare Worker trigger definition under triggers/<name>.yaml (webhook ingress or UTC cron schedule).",
+  "type": "object",
+  "required": [
+    "type"
+  ],
+  "additionalProperties": false,
+  "patternProperties": {
+    "^x-": {}
+  },
+  "properties": {
+    "type": {
+      "type": "string",
+      "enum": [
+        "webhook",
+        "cron"
+      ],
+      "description": "Trigger execution mode managed by Cloudflare Ingress."
+    },
+    "enabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "When false, this trigger is suppressed across Cloudflare ingress, UTC cron ticks, and manifests."
+    },
+    "description": {
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Optional human-readable summary of this trigger."
+    },
+    "cron": {
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "5-field UTC cron expression (required when type=cron)."
+    },
+    "provider": {
+      "type": "string",
+      "enum": [
+        "generic",
+        "github"
+      ],
+      "description": "Webhook payload parser and security preset (required when type=webhook)."
+    },
+    "auth": {
+      "type": "object",
+      "description": "Webhook signature/token verification referencing a Cloudflare Worker secret binding (`auth.secretBinding`).",
+      "required": [
+        "secretBinding"
+      ],
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "hmac-sha256",
+            "bearer"
+          ]
+        },
+        "secretBinding": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "description": "Cloudflare Worker secret binding name storing the HMAC secret or bearer token."
+        },
+        "signatureHeader": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "HTTP header carrying the HMAC-SHA256 digest (required for generic hmac-sha256 webhooks)."
+        },
+        "signaturePrefix": {
+          "type": "string",
+          "description": "Optional prefix before hex digest (e.g. sha256=)."
+        },
+        "authHeader": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "HTTP header carrying the Bearer token (defaults to Authorization)."
+        }
+      }
+    },
+    "deliveryIdHeader": {
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Header used for IngressGuardDO deduplication (generic webhook only; defaults to body SHA-256)."
+    },
+    "eventHeader": {
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "HTTP header supplying the short event string (generic webhook only)."
+    },
+    "eventField": {
+      "$ref": "#/$defs/dottedPath",
+      "description": "Dotted JSON path supplying the short event string (generic webhook only)."
+    },
+    "externalIdField": {
+      "$ref": "#/$defs/dottedPath",
+      "description": "Dotted JSON path extracting a bounded reference ID (generic webhook only)."
+    },
+    "rateLimitPerHour": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Optional hourly IngressGuardDO rate limit override for this webhook trigger."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "cron"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "cron"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "provider"
+              ]
+            },
+            {
+              "required": [
+                "auth"
+              ]
+            },
+            {
+              "required": [
+                "deliveryIdHeader"
+              ]
+            },
+            {
+              "required": [
+                "eventHeader"
+              ]
+            },
+            {
+              "required": [
+                "eventField"
+              ]
+            },
+            {
+              "required": [
+                "externalIdField"
+              ]
+            },
+            {
+              "required": [
+                "rateLimitPerHour"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "webhook"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "provider",
+          "auth"
+        ],
+        "not": {
+          "required": [
+            "cron"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "webhook"
+          },
+          "provider": {
+            "const": "github"
+          }
+        },
+        "required": [
+          "type",
+          "provider"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "deliveryIdHeader"
+              ]
+            },
+            {
+              "required": [
+                "eventHeader"
+              ]
+            },
+            {
+              "required": [
+                "eventField"
+              ]
+            },
+            {
+              "required": [
+                "externalIdField"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "auth": {
+            "properties": {
+              "type": {
+                "const": "hmac-sha256"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "webhook"
+          },
+          "provider": {
+            "const": "generic"
+          }
+        },
+        "required": [
+          "type",
+          "provider"
+        ]
+      },
+      "then": {
+        "properties": {
+          "auth": {
+            "required": [
+              "type"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "hmac-sha256"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "signatureHeader"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "dottedPath": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)*$"
+    }
+  }
+}

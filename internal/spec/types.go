@@ -12,11 +12,13 @@ const SchemaVersion = "osfs/0.1"
 
 // FactoryTree represents a complete loaded factory directory.
 type FactoryTree struct {
-	RootDir     string
-	Factory     Factory
-	Runtimes    map[string]Runtime
-	Automations map[string]Automation
-	Skills      map[string]Skill
+	RootDir              string
+	Factory              Factory
+	Triggers             map[string]TriggerDef
+	EncryptedSecretFiles []string
+	Runtimes             map[string]Runtime
+	Automations          map[string]Automation
+	Skills               map[string]Skill
 }
 
 // Factory represents factory.yaml.
@@ -24,7 +26,7 @@ type Factory struct {
 	SchemaVersion   string                    `yaml:"schemaVersion" json:"schemaVersion"`
 	Name            string                    `yaml:"name" json:"name"`
 	GitHub          GitHubConfig              `yaml:"github" json:"github"`
-	SecretProviders map[string]SecretProvider `yaml:"secretProviders" json:"secretProviders"`
+	SecretProviders map[string]SecretProvider `yaml:"-" json:"secretProviders,omitempty"`
 	Projects        map[string]Project        `yaml:"projects" json:"projects"`
 	Defaults        Defaults                  `yaml:"defaults" json:"defaults"`
 	Mesh            *MeshConfig               `yaml:"mesh,omitempty" json:"mesh,omitempty"`
@@ -32,15 +34,16 @@ type Factory struct {
 
 // GitHubConfig defines repository scope, actor allowlists, and PR rules.
 type GitHubConfig struct {
-	AppID           string  `yaml:"appId,omitempty" json:"appId,omitempty"`
-	AppPrivateKeyRef string `yaml:"appPrivateKeyRef,omitempty" json:"appPrivateKeyRef,omitempty"`
-	AllowedActorIds []int64 `yaml:"allowedActorIds" json:"allowedActorIds"`
-	BranchPrefix    string  `yaml:"branchPrefix" json:"branchPrefix"`
-	DraftPROnly     bool    `yaml:"draftPrOnly" json:"draftPrOnly"`
+	AppID            string  `yaml:"appId,omitempty" json:"appId,omitempty"`
+	AppPrivateKeyRef string  `yaml:"appPrivateKeyRef,omitempty" json:"appPrivateKeyRef,omitempty"`
+	AllowedActorIds  []int64 `yaml:"allowedActorIds" json:"allowedActorIds"`
+	BranchPrefix     string  `yaml:"branchPrefix" json:"branchPrefix"`
+	DraftPROnly      bool    `yaml:"draftPrOnly" json:"draftPrOnly"`
 }
 
-// SecretProvider defines one scoped credential backend in factory.yaml.
+// SecretProvider defines one scoped credential backend loaded from secrets/<id>.yaml.
 type SecretProvider struct {
+	Description   string `yaml:"description,omitempty" json:"description,omitempty"`
 	Type          string `yaml:"type" json:"type"`
 	Vault         string `yaml:"vault,omitempty" json:"vault,omitempty"`
 	File          string `yaml:"file,omitempty" json:"file,omitempty"`
@@ -50,6 +53,40 @@ type SecretProvider struct {
 	ProjectID     string `yaml:"projectId,omitempty" json:"projectId,omitempty"`
 	Mount         string `yaml:"mount,omitempty" json:"mount,omitempty"`
 	Address       string `yaml:"address,omitempty" json:"address,omitempty"`
+	BaseDir       string `yaml:"-" json:"-"`
+}
+
+// TriggerDef represents one Cloudflare ingress webhook or UTC cron trigger in triggers/<id>.yaml.
+type TriggerDef struct {
+	ID               string      `yaml:"-" json:"-"`
+	Type             string      `yaml:"type" json:"type"` // webhook | cron
+	Enabled          *bool       `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Description      string      `yaml:"description,omitempty" json:"description,omitempty"`
+	Cron             string      `yaml:"cron,omitempty" json:"cron,omitempty"`
+	Provider         string      `yaml:"provider,omitempty" json:"provider,omitempty"` // generic | github
+	Auth             WebhookAuth `yaml:"auth,omitempty" json:"auth,omitempty"`
+	DeliveryIDHeader string      `yaml:"deliveryIdHeader,omitempty" json:"deliveryIdHeader,omitempty"`
+	EventHeader      string      `yaml:"eventHeader,omitempty" json:"eventHeader,omitempty"`
+	EventField       string      `yaml:"eventField,omitempty" json:"eventField,omitempty"`
+	ExternalIDField  string      `yaml:"externalIdField,omitempty" json:"externalIdField,omitempty"`
+	RateLimitPerHour int         `yaml:"rateLimitPerHour,omitempty" json:"rateLimitPerHour,omitempty"`
+}
+
+// IsEnabled returns true unless explicitly disabled in triggers/<id>.yaml.
+func (t TriggerDef) IsEnabled() bool {
+	if t.Enabled == nil {
+		return true
+	}
+	return *t.Enabled
+}
+
+// WebhookAuth configures signature or bearer token verification on Cloudflare.
+type WebhookAuth struct {
+	Type            string `yaml:"type,omitempty" json:"type"`
+	SecretBinding   string `yaml:"secretBinding,omitempty" json:"secretBinding,omitempty"`
+	SignatureHeader string `yaml:"signatureHeader,omitempty" json:"signatureHeader,omitempty"`
+	SignaturePrefix string `yaml:"signaturePrefix,omitempty" json:"signaturePrefix,omitempty"`
+	AuthHeader      string `yaml:"authHeader,omitempty" json:"authHeader,omitempty"`
 }
 
 // Project defines a managed target repository and its explicit secret allowlist.
@@ -151,6 +188,7 @@ type Automation struct {
 	Concurrency         string    `yaml:"concurrency" json:"concurrency"`
 	Timeout             string    `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 	ApprovalEnvironment string    `yaml:"approvalEnvironment,omitempty" json:"approvalEnvironment,omitempty"`
+	TrustCloudflareHMAC bool      `yaml:"trustCloudflareHmac,omitempty" json:"trustCloudflareHmac,omitempty"`
 	Triggers            []Trigger `yaml:"triggers" json:"triggers"`
 	Prompt              string    `yaml:"-" json:"-"`
 }
@@ -163,12 +201,41 @@ func (a Automation) IsEnabled() bool {
 	return *a.Enabled
 }
 
-// Trigger represents one cron, github, or manual trigger on an automation.
+// Trigger represents a named trigger subscription on an automation (`manual` or `triggers/<name>.yaml`).
 type Trigger struct {
-	Type  string `yaml:"type" json:"type"`
-	Cron  string `yaml:"cron,omitempty" json:"cron,omitempty"`
-	Event string `yaml:"event,omitempty" json:"event,omitempty"`
-	Label string `yaml:"label,omitempty" json:"label,omitempty"`
+	Name   string `yaml:"name" json:"name,omitempty"`
+	Event  string `yaml:"event,omitempty" json:"event,omitempty"`
+	Label  string `yaml:"label,omitempty" json:"label,omitempty"`
+	Type   string `yaml:"-" json:"type"`
+	Source string `yaml:"-" json:"source,omitempty"`
+	Cron   string `yaml:"-" json:"cron,omitempty"`
+}
+
+// UnmarshalYAML accepts either string shorthand (`"weekday-morning"` / `"manual"`) or `{name, event?, label?}`.
+func (t *Trigger) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		t.Name = strings.TrimSpace(value.Value)
+		if t.Name == "manual" {
+			t.Type = "manual"
+		}
+		return nil
+	}
+	type rawTrigger struct {
+		Name  string `yaml:"name"`
+		Event string `yaml:"event,omitempty"`
+		Label string `yaml:"label,omitempty"`
+	}
+	var parsed rawTrigger
+	if err := value.Decode(&parsed); err != nil {
+		return err
+	}
+	t.Name = strings.TrimSpace(parsed.Name)
+	t.Event = strings.TrimSpace(parsed.Event)
+	t.Label = strings.TrimSpace(parsed.Label)
+	if t.Name == "manual" {
+		t.Type = "manual"
+	}
+	return nil
 }
 
 // Skill represents skills/<slug>/SKILL.md.
@@ -204,10 +271,87 @@ type RunnerPolicy struct {
 type Manifest struct {
 	SchemaVersion   string               `json:"schemaVersion"`
 	FactoryName     string               `json:"factoryName"`
+	SpecSHA256      string               `json:"specSha256,omitempty"`
 	AllowedActorIds []int64              `json:"allowedActorIds"`
+	Webhooks        []ManifestWebhook    `json:"webhooks"`
+	Triggers        []ManifestTriggerDef `json:"triggers,omitempty"`
+	Runtimes        []ManifestRuntime    `json:"runtimes,omitempty"`
+	Projects        []ManifestProject    `json:"projects,omitempty"`
+	Inventory       *ManifestInventory   `json:"inventory,omitempty"`
 	Routes          []ManifestRoute      `json:"routes"`
 	CronJobs        []ManifestCron       `json:"cronJobs"`
 	Automations     []ManifestAutomation `json:"automations,omitempty"`
+}
+
+// ManifestTriggerDef compiles non-secret trigger inventory metadata (enabled and disabled).
+type ManifestTriggerDef struct {
+	ID               string `json:"id"`
+	Type             string `json:"type"`
+	Enabled          bool   `json:"enabled"`
+	Description      string `json:"description,omitempty"`
+	Provider         string `json:"provider,omitempty"`
+	AuthType         string `json:"authType,omitempty"`
+	SecretBinding    string `json:"secretBinding,omitempty"`
+	Cron             string `json:"cron,omitempty"`
+	RateLimitPerHour int    `json:"rateLimitPerHour,omitempty"`
+}
+
+// ManifestRuntimeHarness exposes only the non-sensitive harness name and authMode.
+type ManifestRuntimeHarness struct {
+	Name     string `json:"name"`
+	AuthMode string `json:"authMode"`
+}
+
+// ManifestRuntime exposes non-secret runtime capacity, labels, and allowlisted projects (no SSH/commands).
+type ManifestRuntime struct {
+	Name         string                   `json:"name"`
+	Description  string                   `json:"description,omitempty"`
+	Location     string                   `json:"location"`
+	OS           string                   `json:"os"`
+	Arch         string                   `json:"arch"`
+	Slots        int                      `json:"slots"`
+	Isolation    string                   `json:"isolation"`
+	RunnerLabels []string                 `json:"runnerLabels"`
+	Harnesses    []ManifestRuntimeHarness `json:"harnesses"`
+	Projects     []string                 `json:"projects"`
+}
+
+// ManifestProject exposes project repository mapping and secret count (zero secret names/URIs).
+type ManifestProject struct {
+	ID             string `json:"id"`
+	Repo           string `json:"repo"`
+	DefaultRuntime string `json:"defaultRuntime"`
+	SecretCount    int    `json:"secretCount"`
+}
+
+// ManifestInventory summarizes zero-knowledge factory counts and global skill slugs.
+type ManifestInventory struct {
+	SecretProvidersCount int      `json:"secretProvidersCount"`
+	SecretProviderTypes  []string `json:"secretProviderTypes"`
+	ProjectSecretsCount  int      `json:"projectSecretsCount"`
+	GlobalSkills         []string `json:"globalSkills"`
+	AllowedActorsCount   int      `json:"allowedActorsCount"`
+}
+
+// ManifestWebhook compiles non-secret Cloudflare ingress verification metadata.
+type ManifestWebhook struct {
+	ID               string              `json:"id"`
+	Provider         string              `json:"provider"`
+	Auth             ManifestWebhookAuth `json:"auth"`
+	DeliveryIDHeader string              `json:"deliveryIdHeader,omitempty"`
+	EventHeader      string              `json:"eventHeader,omitempty"`
+	EventField       string              `json:"eventField,omitempty"`
+	ExternalIDField  string              `json:"externalIdField,omitempty"`
+	RateLimitPerHour int                 `json:"rateLimitPerHour,omitempty"`
+}
+
+// ManifestWebhookAuth compiles Cloudflare Worker secret binding metadata for one webhook.
+type ManifestWebhookAuth struct {
+	Type            string `json:"type"`
+	SecretBinding   string `json:"secretBinding"`
+	SignatureHeader string `json:"signatureHeader,omitempty"`
+	SignaturePrefix string `json:"signaturePrefix,omitempty"`
+	AuthHeader      string `json:"authHeader,omitempty"`
 }
 
 // ManifestAutomation captures non-secret inventory metadata for all declared automations.
@@ -221,15 +365,18 @@ type ManifestAutomation struct {
 	Concurrency         string    `json:"concurrency"`
 	Timeout             string    `json:"timeout"`
 	ApprovalEnvironment string    `json:"approvalEnvironment,omitempty"`
+	TrustCloudflareHMAC bool      `json:"trustCloudflareHmac,omitempty"`
 	Triggers            []Trigger `json:"triggers"`
 }
 
-// ManifestRoute maps one GitHub event trigger to an automation and runtime.
+// ManifestRoute maps one webhook trigger to an automation and runtime.
 type ManifestRoute struct {
 	AutomationID string `json:"automationId"`
 	Project      string `json:"project"`
 	Repo         string `json:"repo"`
-	Event        string `json:"event"`
+	Source       string `json:"source"`
+	Provider     string `json:"provider"`
+	Event        string `json:"event,omitempty"`
 	Label        string `json:"label,omitempty"`
 	Runtime      string `json:"runtime"`
 	Concurrency  string `json:"concurrency"`
@@ -241,6 +388,7 @@ type ManifestCron struct {
 	Project      string `json:"project"`
 	Repo         string `json:"repo"`
 	Cron         string `json:"cron"`
+	TriggerName  string `json:"triggerName,omitempty"`
 	Runtime      string `json:"runtime"`
 	Concurrency  string `json:"concurrency"`
 }

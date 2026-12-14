@@ -20,10 +20,12 @@
   },
   "properties": {
     "description": {
-      "type": "string"
+      "type": "string",
+      "description": "Optional human-readable description of this execution host."
     },
     "location": {
       "type": "string",
+      "description": "Whether the runner runs locally (OrbStack/Lima) or on a remote VPS.",
       "enum": [
         "local",
         "remote"
@@ -31,6 +33,7 @@
     },
     "os": {
       "type": "string",
+      "description": "Target VM operating system.",
       "enum": [
         "linux",
         "macos"
@@ -38,6 +41,7 @@
     },
     "arch": {
       "type": "string",
+      "description": "CPU architecture (`arm64` or `x86_64`).",
       "enum": [
         "arm64",
         "x86_64"
@@ -45,10 +49,12 @@
     },
     "slots": {
       "type": "integer",
-      "minimum": 1
+      "minimum": 1,
+      "description": "Concurrent execution slots on this runtime host."
     },
     "isolation": {
       "type": "string",
+      "description": "OS isolation boundary mode.",
       "enum": [
         "vm",
         "container",
@@ -57,6 +63,7 @@
     },
     "runnerLabels": {
       "type": "array",
+      "description": "Unique GitHub Actions `runs-on` labels matching this runtime.",
       "minItems": 1,
       "uniqueItems": true,
       "items": {
@@ -65,6 +72,7 @@
     },
     "harnesses": {
       "type": "object",
+      "description": "Map of harness names (`codex`, `claude-code`, etc.) to `{command, authMode, sandboxMode, model?}`.",
       "minProperties": 1,
       "propertyNames": {
         "type": "string",
@@ -85,6 +93,7 @@
     },
     "ssh": {
       "type": "object",
+      "description": "Optional SSH/OrbStack/Lima transport coordinates (`{host?, user?, transport?}`).",
       "additionalProperties": false,
       "patternProperties": {
         "^x-": {}

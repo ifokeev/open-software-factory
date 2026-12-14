@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env, GuardDecision, IngressEvent, IngressEventKind, IngressStats } from "./types.js";
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_RECENT_EVENTS = 50;
+const MAX_RECENT_EVENTS = 200;
 
 export interface SqlCursor {
   toArray(): Record<string, unknown>[];
@@ -36,11 +36,20 @@ export class IngressGuardStore {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         ts INTEGER NOT NULL,
         kind TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT '',
+        delivery_id TEXT NOT NULL DEFAULT '',
         automation_id TEXT NOT NULL,
         repo TEXT NOT NULL,
         detail TEXT NOT NULL
       );
     `);
+    for (const colDef of ["source TEXT NOT NULL DEFAULT ''", "delivery_id TEXT NOT NULL DEFAULT ''"]) {
+      try {
+        this.sql.exec(`ALTER TABLE recent_events ADD COLUMN ${colDef}`);
+      } catch {
+        // Column already exists.
+      }
+    }
   }
 
   checkAndRecordWebhook(
@@ -91,12 +100,22 @@ export class IngressGuardStore {
     return { allowed: true };
   }
 
-  recordEvent(nowMs: number, kind: IngressEventKind, automationId: string, repo: string, detail: string): void {
+  recordEvent(
+    nowMs: number,
+    kind: IngressEventKind,
+    automationId: string,
+    repo: string,
+    detail: string,
+    source = "",
+    deliveryId = "",
+  ): void {
     this.sql.exec("DELETE FROM recent_events WHERE ts < ?", nowMs - SEVEN_DAYS_MS);
     this.sql.exec(
-      "INSERT INTO recent_events (ts, kind, automation_id, repo, detail) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO recent_events (ts, kind, source, delivery_id, automation_id, repo, detail) VALUES (?, ?, ?, ?, ?, ?, ?)",
       nowMs,
       kind,
+      source,
+      deliveryId,
       automationId,
       repo,
       detail,
@@ -107,8 +126,8 @@ export class IngressGuardStore {
     );
   }
 
-  getStats(limit = 25): IngressStats {
-    const safeLimit = limit > 0 ? Math.min(limit, MAX_RECENT_EVENTS) : 25;
+  getStats(limit = 50): IngressStats {
+    const safeLimit = limit > 0 ? Math.min(limit, MAX_RECENT_EVENTS) : 50;
     const countRows = this.sql
       .exec("SELECT kind, COUNT(*) AS cnt FROM recent_events GROUP BY kind")
       .toArray();
@@ -119,7 +138,7 @@ export class IngressGuardStore {
 
     const eventRows = this.sql
       .exec(
-        "SELECT id, ts, kind, automation_id, repo, detail FROM recent_events ORDER BY id DESC LIMIT ?",
+        "SELECT id, ts, kind, source, delivery_id, automation_id, repo, detail FROM recent_events ORDER BY id DESC LIMIT ?",
         safeLimit,
       )
       .toArray();
@@ -128,6 +147,8 @@ export class IngressGuardStore {
       id: Number(row.id ?? 0),
       ts: Number(row.ts ?? 0),
       kind: String(row.kind ?? "webhook_dispatched") as IngressEventKind,
+      source: String(row.source ?? ""),
+      deliveryId: String(row.delivery_id ?? ""),
       automationId: String(row.automation_id ?? ""),
       repo: String(row.repo ?? ""),
       detail: String(row.detail ?? ""),
@@ -137,6 +158,8 @@ export class IngressGuardStore {
       totalDispatched: counts.get("webhook_dispatched") ?? 0,
       totalDuplicates: counts.get("webhook_duplicate") ?? 0,
       totalRateLimited: counts.get("webhook_rate_limited") ?? 0,
+      totalRejected: counts.get("webhook_rejected") ?? 0,
+      totalIgnored: counts.get("webhook_ignored") ?? 0,
       totalCronDispatched: counts.get("cron_dispatched") ?? 0,
       recentEvents,
     };
@@ -173,11 +196,13 @@ export class IngressGuardDO extends DurableObject<Env> {
     automationId: string,
     repo: string,
     detail: string,
+    source = "",
+    deliveryId = "",
   ): Promise<void> {
-    this.store.recordEvent(nowMs, kind, automationId, repo, detail);
+    this.store.recordEvent(nowMs, kind, automationId, repo, detail, source, deliveryId);
   }
 
-  async getStats(limit = 25): Promise<IngressStats> {
+  async getStats(limit = 50): Promise<IngressStats> {
     return this.store.getStats(limit);
   }
 }

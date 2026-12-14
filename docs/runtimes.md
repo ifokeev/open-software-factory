@@ -2,6 +2,10 @@
 
 Commission isolated Ubuntu 24.04 LTS worker VMs locally on macOS (OrbStack or Lima) or on remote cloud hosts (Hetzner / Terraform), then manage policy sync and credentials with `osf runtime`.
 
+<p align="center">
+  <img src="./assets/vm-isolation.png" alt="Isolated Ubuntu 24.04 VM three-user boundary: 01 BOOTSTRAP ONLY osf-admin (writes /etc/osf/runner-policy.yaml, streams /etc/osf/env 0600, never executes agent jobs) to 02 PRIVILEGED BROKER osf-broker (reads /etc/osf/env and secrets, mints 1h single-repo App token, scrubs OP_*, SOPS_*, AWS_*, GH_*) to 03 UNTRUSTED SANDBOX osf-agent (nologin, /var/lib/osf/work, runs codex / claude-code CLI, zero access to /etc/osf/env, RedactingWriter scrubs all logs)" width="100%" />
+</p>
+
 ## Prerequisites
 
 - `osf` and `osf-run` binaries installed locally ([Installation](../README.md#installation), or `make build-all` for cross-compiled Linux binaries)

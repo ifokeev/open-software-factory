@@ -1,12 +1,100 @@
 {
   "schemaVersion": "osfs/0.1",
   "factoryName": "my-factory",
-  "allowedActorIds": [12345],
+  "specSha256": "5bc7050807a8847592df45c6595005517807d82cb4afe4f7c50b6f3e52087125",
+  "allowedActorIds": [
+    12345
+  ],
+  "webhooks": [
+    {
+      "id": "github",
+      "provider": "github",
+      "auth": {
+        "type": "hmac-sha256",
+        "secretBinding": "GITHUB_WEBHOOK_SECRET"
+      }
+    }
+  ],
+  "triggers": [
+    {
+      "id": "example-alert",
+      "type": "webhook",
+      "enabled": false,
+      "description": "Example external alert webhook on Cloudflare (/webhooks/example-alert)",
+      "provider": "generic",
+      "authType": "hmac-sha256",
+      "secretBinding": "WEBHOOK_SECRET_EXAMPLE",
+      "rateLimitPerHour": 30
+    },
+    {
+      "id": "github",
+      "type": "webhook",
+      "enabled": true,
+      "description": "GitHub App webhook ingress on Cloudflare (/webhooks/github)",
+      "provider": "github",
+      "authType": "hmac-sha256",
+      "secretBinding": "GITHUB_WEBHOOK_SECRET"
+    },
+    {
+      "id": "weekday-morning",
+      "type": "cron",
+      "enabled": false,
+      "description": "Reusable weekday morning 06:00 UTC schedule",
+      "cron": "0 6 * * 1-5"
+    }
+  ],
+  "runtimes": [
+    {
+      "name": "local",
+      "description": "Local isolated Linux VM runtime (OrbStack / Lima)",
+      "location": "local",
+      "os": "linux",
+      "arch": "arm64",
+      "slots": 2,
+      "isolation": "vm",
+      "runnerLabels": [
+        "self-hosted",
+        "osf",
+        "local"
+      ],
+      "harnesses": [
+        {
+          "name": "codex",
+          "authMode": "subscription"
+        }
+      ],
+      "projects": [
+        "my-app"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "id": "my-app",
+      "repo": "myorg/my-app",
+      "defaultRuntime": "local",
+      "secretCount": 0
+    }
+  ],
+  "inventory": {
+    "secretProvidersCount": 1,
+    "secretProviderTypes": [
+      "env"
+    ],
+    "projectSecretsCount": 0,
+    "globalSkills": [
+      "conventional-commits",
+      "pr-hygiene"
+    ],
+    "allowedActorsCount": 1
+  },
   "routes": [
     {
       "automationId": "fix-issue",
       "project": "my-app",
       "repo": "myorg/my-app",
+      "source": "github",
+      "provider": "github",
       "event": "issue_labeled",
       "label": "autopilot",
       "runtime": "local",
@@ -26,11 +114,14 @@
       "timeout": "30m",
       "triggers": [
         {
-          "type": "github",
+          "name": "github",
           "event": "issue_labeled",
-          "label": "autopilot"
+          "label": "autopilot",
+          "type": "webhook",
+          "source": "github"
         },
         {
+          "name": "manual",
           "type": "manual"
         }
       ]

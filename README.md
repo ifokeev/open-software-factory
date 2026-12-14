@@ -10,13 +10,9 @@ A declarative, Git-native control plane for running subscription-backed coding C
 
 ## How it works
 
-```mermaid
-flowchart LR
-  A["Target Repo Events / UTC Cron"] -->|"HMAC webhook or 1m trigger"| B["Cloudflare Ingress Worker<br/>(IngressGuardDO · zero secrets)"]
-  B -->|"workflow_dispatch (ref pointers only)"| C["Private Control Repo<br/>(GitHub Actions: plan -> approve -> execute)"]
-  C -->|"Self-hosted runner job"| D["Isolated Linux VM<br/>(osf-broker -> osf-agent: codex / claude-code)"]
-  D -->|"1h single-repo App token · blocks .github/workflows"| E["Draft PR on factory/*"]
-```
+<p align="center">
+  <img src="./docs/assets/how-it-works.png" alt="How Open Software Factory works: 01 TRIGGER on Cloudflare (triggers/*.yaml) to 02 DISPATCH on GitHub Actions (factory.yaml and automations/*.md) to 03 IMPLEMENT on Isolated Linux VM (runtimes/*.yaml, secrets/*.yaml, skills/*/SKILL.md), all driven by a signed osfs/0.1 declarative YAML spec" width="100%" />
+</p>
 
 Your private factory repository is the single source of truth. Signed commits to `main` define which repositories can be modified, which GitHub actors may trigger runs, which secrets each project receives, and which automations respond to webhooks or schedules.
 
@@ -24,8 +20,8 @@ Your private factory repository is the single source of truth. Signed commits to
 
 - **Subscription-backed CLI runners:** Run `codex` or `claude-code` on your own local (OrbStack/Lima) or remote Linux VMs using isolated CLI subscriptions instead of paying per-token API markups.
 - **Three-user VM isolation:** A privileged `osf-broker` fetches secrets, clones the target repo, and drops privileges via `sudo -n -u osf-agent` so the coding agent never sees master vault tokens or GitHub App keys.
-- **Git-native `osfs/0.1` spec:** Declare projects, secret providers, runtimes, markdown automations, and global `SKILL.md` bundles in one signed repository with JSON Schema validation.
-- **Zero-knowledge Cloudflare ingress + dashboard:** One Worker and one SQLite Durable Object (`IngressGuardDO`) verify webhook HMAC signatures, enforce an actor allowlist, deduplicate deliveries, rate-limit per project, dispatch reference-only inputs, and optionally serve a read-only Cloudflare Access dashboard alongside `osf status`.
+- **Git-native `osfs/0.1` spec:** Declare projects, `secrets/` providers, Cloudflare `triggers/` (webhooks & UTC crons), runtimes, markdown automations, and global `SKILL.md` bundles in one signed repository with JSON Schema validation.
+- **Zero-knowledge Cloudflare ingress + dashboard:** One Worker and one SQLite Durable Object (`IngressGuardDO`) verify GitHub or generic HMAC/Bearer webhooks (`POST /webhooks/<name>`), enforce allowlists and rate limits, deduplicate deliveries, run 1-minute UTC crons, dispatch reference-only inputs, and serve a read-only Cloudflare Access dashboard with filterable **Webhook & Cron Logs**.
 - **Eight scoped secret providers + redaction:** Resolve secrets on the host from `1password`, `sops`, `os-keychain`, `env`, `aws-secrets-manager`, `bitwarden`, `vault`, or `gcp-secret-manager`, inject by env or `0600` ephemeral file, and scrub leaked plaintext, base64, and URL-encoded forms from logs.
 - **Draft-PR guardrails:** Every run pushes only to `factory/*` branches, refuses changes to `.github/workflows/**` or protected branches, and opens a Draft PR for human review.
 
@@ -33,15 +29,20 @@ Your private factory repository is the single source of truth. Signed commits to
 
 ```text
 my-factory/
-├── factory.yaml                 # Projects, allowed actors, GitHub App & secret providers
+├── AGENTS.md                    # Operator assistant instructions for this control repo
+├── .agents/skills/              # Local config skill (configure-factory) for editing YAML/MD specs
+├── factory.yaml                 # Projects, allowed actors, GitHub App & defaults
+├── secrets/                     # Provider specs (*.yaml) & SOPS *.enc.yaml (no plaintext)
+├── triggers/                    # Shared Cloudflare webhooks & UTC cron schedules
 ├── runtimes/local.yaml          # Registered VM host, harnesses, runner labels, project allowlist
-├── automations/fix-issue.md     # Markdown prompt + YAML triggers (github / cron / manual)
-├── skills/pr-hygiene/SKILL.md   # Global skills (repo-local .agents/.codex/.claude skills win)
+├── automations/fix-issue.md     # Markdown prompt + named trigger refs (triggers/*.yaml / manual)
+├── skills/                      # Global target-repo skills (pr-hygiene, conventional-commits; repo-local wins)
 └── .github/workflows/           # validate-factory.yml, factory-dispatch.yml, deploy-ingress.yml
 ```
 
 Example automation (`automations/fix-issue.md`):
 
+<!-- osf-schema: automation -->
 ```markdown
 ---
 enabled: true
@@ -51,10 +52,10 @@ harness: codex
 concurrency: queue
 timeout: 30m
 triggers:
-  - type: github
+  - name: github
     event: issue_labeled
     label: "autopilot"
-  - type: manual
+  - manual
 ---
 Investigate the requested issue in `myorg/my-app`, implement a minimal verified fix,
 run all relevant tests and checks, and open a draft pull request on a `factory/*` branch.
@@ -122,10 +123,11 @@ Full guides and schemas live in [docs/](./docs/README.md):
 
 | Section | Document | Purpose |
 | --- | --- | --- |
-| **Concepts** | [Architecture](./docs/architecture.md) | End-to-end lifecycle, Worker-to-Runner flow, skills precedence, and concurrency |
-| **Concepts** | [Security Model](./docs/security.md) | Trust zones, `/etc/osf/runner-policy.yaml`, env scrubbing, and adversarial test suite |
+| **Concepts** | [Architecture](./docs/architecture.md) | Visual webhook flow, Worker-to-Runner lifecycle, Webhook & Cron Logs, and skills precedence |
+| **Concepts** | [Security Model](./docs/security.md) | Visual secret-boundary map, `secrets/` validation, `/etc/osf/runner-policy.yaml`, and adversarial tests |
 | **How-to** | [GitHub Control Plane Setup](./docs/github-setup.md) | Private repo hardening, Target-Repo GitHub App, branch rulesets, and Environments |
 | **How-to** | [Runtimes & VM Provisioning](./docs/runtimes.md) | Local (OrbStack/Lima) and remote VPS setup, `osf runtime bootstrap|status|revoke` |
+| **How-to** | [Secrets Configuration](./docs/secrets.md) | Configure `secrets/*.yaml` backends (1Password, SOPS, Vault, etc.) and `factory.yaml` URIs |
 | **How-to** | [Cloudflare Ingress Setup](./docs/cloudflare-setup.md) | Deploying `cloudflare-ingress/` with `cf` CLI, secrets, webhooks, and CI sync |
 | **How-to** | [Headscale Setup](./docs/headscale-setup.md) | Optional micro-VPS overlay network, gray-cloud DNS, asymmetric ACLs, and R2 backups |
 | **Reference** | [`osfs/0.1` Spec Reference](./docs/spec-reference.md) | Complete schema reference for `factory.yaml`, runtimes, automations, skills, and providers |

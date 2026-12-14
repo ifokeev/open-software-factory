@@ -16,19 +16,24 @@
   "properties": {
     "enabled": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "When false, this automation is omitted from active routes and UTC crons."
     },
     "project": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Project ID key declared in `factory.yaml`."
     },
     "runtime": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Optional runtime filename stem overriding `project.defaultRuntime`."
     },
     "harness": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Optional CLI harness name overriding `defaults.harness`."
     },
     "concurrency": {
       "type": "string",
+      "description": "Per-target concurrency policy.",
       "enum": [
         "queue",
         "cancel",
@@ -37,16 +42,24 @@
     },
     "timeout": {
       "type": "string",
+      "description": "Optional Go duration override (e.g. `30m`, `1h`).",
       "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
     },
     "approvalEnvironment": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "GitHub Environment name pausing between `plan` and `execute` for human review (required for generic webhooks unless `trustCloudflareHmac: true`)."
+    },
+    "trustCloudflareHmac": {
+      "type": "boolean",
+      "default": false,
+      "description": "Explicit opt-out allowing generic Cloudflare webhooks to execute without approvalEnvironment."
     },
     "triggers": {
       "type": "array",
+      "description": "Non-empty list of trigger names (`triggers/<name>.yaml` or `manual`) or `{name, event?, label?}` filter objects.",
       "minItems": 1,
       "items": {
-        "$ref": "#/$defs/trigger"
+        "$ref": "#/$defs/triggerRef"
       }
     }
   },
@@ -56,118 +69,38 @@
       "minLength": 1,
       "pattern": "\\S"
     },
-    "trigger": {
-      "type": "object",
-      "required": [
-        "type"
-      ],
-      "additionalProperties": false,
-      "patternProperties": {
-        "^x-": {}
-      },
-      "properties": {
-        "type": {
-          "type": "string",
-          "enum": [
-            "cron",
-            "github",
-            "manual"
-          ]
+    "triggerName": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+    },
+    "triggerRef": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/triggerName",
+          "description": "Trigger name shorthand referencing triggers/<name>.yaml (or built-in 'manual')."
         },
-        "cron": {
-          "$ref": "#/$defs/nonEmptyString",
-          "description": "5-field UTC cron expression (required when type=cron)."
-        },
-        "event": {
-          "type": "string",
-          "enum": [
-            "issue_labeled",
-            "issue_comment_created",
-            "pr_review_submitted",
-            "push"
+        {
+          "type": "object",
+          "required": [
+            "name"
           ],
-          "description": "GitHub event kind (required when type=github)."
-        },
-        "label": {
-          "$ref": "#/$defs/nonEmptyString",
-          "description": "Optional label filter for GitHub issue/PR events."
-        }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "type": {
-                "const": "cron"
-              }
-            }
+          "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
           },
-          "then": {
-            "required": [
-              "cron"
-            ],
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "event"
-                  ]
-                },
-                {
-                  "required": [
-                    "label"
-                  ]
-                }
-              ]
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "type": {
-                "const": "github"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "event"
-            ],
-            "not": {
-              "required": [
-                "cron"
-              ]
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "type": {
-                "const": "manual"
-              }
-            }
-          },
-          "then": {
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "cron"
-                  ]
-                },
-                {
-                  "required": [
-                    "event"
-                  ]
-                },
-                {
-                  "required": [
-                    "label"
-                  ]
-                }
-              ]
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/triggerName",
+              "description": "Trigger filename stem under triggers/<name>.yaml (or built-in 'manual')."
+            },
+            "event": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,64}$",
+              "description": "Optional event filter (required for GitHub webhook triggers)."
+            },
+            "label": {
+              "$ref": "#/$defs/nonEmptyString",
+              "description": "Optional label filter (only valid for GitHub webhook triggers)."
             }
           }
         }

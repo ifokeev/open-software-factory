@@ -50,10 +50,6 @@ github:
   allowedActorIds: [42]
   branchPrefix: "factory/"
   draftPrOnly: true
-secretProviders:
-  op-app:
-    type: 1password
-    vault: "factory-app-dev"
 projects:
   app:
     repo: "org/app"
@@ -62,6 +58,10 @@ defaults:
   harness: codex
   timeout: 20m
   maxConcurrentRuns: 1
+`), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "secrets"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "secrets/op-app.yaml"), []byte(`type: 1password
+vault: "factory-app-dev"
 `), 0o644)
 	_ = os.MkdirAll(filepath.Join(dir, "runtimes"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "runtimes/vm1.yaml"), []byte(`location: remote

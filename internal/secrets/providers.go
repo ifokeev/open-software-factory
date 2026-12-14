@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -59,6 +60,19 @@ func (p *SopsProvider) Resolve(ctx context.Context, cfg spec.SecretProvider, pat
 	if strings.TrimSpace(cfg.File) == "" {
 		return "", fmt.Errorf("sops provider requires file")
 	}
+	sopsFile := cfg.File
+	if !filepath.IsAbs(sopsFile) && strings.TrimSpace(cfg.BaseDir) != "" {
+		absBase, err := filepath.Abs(cfg.BaseDir)
+		if err != nil {
+			return "", fmt.Errorf("resolve sops base dir: %w", err)
+		}
+		joined := filepath.Clean(filepath.Join(absBase, sopsFile))
+		rel, err := filepath.Rel(absBase, joined)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("sops file %q escapes factory root", cfg.File)
+		}
+		sopsFile = joined
+	}
 	clean, err := sanitizeRelativePath(path)
 	if err != nil {
 		return "", err
@@ -68,7 +82,7 @@ func (p *SopsProvider) Resolve(ctx context.Context, cfg spec.SecretProvider, pat
 		escaped := strings.ReplaceAll(seg, `"`, `\"`)
 		extract.WriteString(fmt.Sprintf(`["%s"]`, escaped))
 	}
-	out, err := p.Runner.Run(ctx, "sops", "-d", "--extract", extract.String(), cfg.File)
+	out, err := p.Runner.Run(ctx, "sops", "-d", "--extract", extract.String(), sopsFile)
 	if err != nil {
 		return "", err
 	}

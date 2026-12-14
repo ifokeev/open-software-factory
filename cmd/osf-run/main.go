@@ -90,9 +90,11 @@ func runBroker(args []string) error {
 	repo := fs.String("repo", "", "Target repository (owner/name)")
 	actorID := fs.Int64("actor-id", 0, "Numeric GitHub actor ID authorizing this run")
 	issueNum := fs.Int("issue", 0, "Optional GitHub issue or PR number")
-	triggerType := fs.String("trigger-type", "manual", "Trigger type: manual | github | cron")
-	eventName := fs.String("event", "", "GitHub event name when trigger-type=github")
-	labelName := fs.String("label", "", "Optional label filter when trigger-type=github")
+	triggerType := fs.String("trigger-type", "manual", "Trigger type: manual | webhook | cron")
+	webhookSource := fs.String("webhook-source", "", "Webhook source ID when trigger-type=webhook")
+	eventName := fs.String("event", "", "Webhook event name when trigger-type=webhook")
+	labelName := fs.String("label", "", "Optional label filter when trigger-type=webhook (github provider)")
+	externalID := fs.String("external-id", "", "Optional bounded external reference ID when trigger-type=webhook")
 	deliveryID := fs.String("delivery-id", "", "Optional webhook/dispatch correlation ID")
 	workdir := fs.String("workdir", "", "Target repository working directory (auto-cloned when --clone-and-pr is set)")
 	policyFile := fs.String("policy-file", "", "Path to immutable runner-policy.yaml (auto-checked at /etc/osf/runner-policy.yaml when present)")
@@ -134,13 +136,15 @@ func runBroker(args []string) error {
 	}
 
 	plan, err := spec.ResolveDispatch(tree, spec.DispatchRequest{
-		AutomationID: *automationID,
-		Repo:         *repo,
-		TriggerType:  *triggerType,
-		Event:        *eventName,
-		Label:        *labelName,
-		ActorID:      *actorID,
-		ItemNumber:   *issueNum,
+		AutomationID:  *automationID,
+		Repo:          *repo,
+		TriggerType:   *triggerType,
+		WebhookSource: *webhookSource,
+		Event:         *eventName,
+		Label:         *labelName,
+		ExternalID:    *externalID,
+		ActorID:       *actorID,
+		ItemNumber:    *issueNum,
 	})
 	if err != nil {
 		return fmt.Errorf("dispatch validation failed: %w", err)
@@ -244,10 +248,13 @@ func runBroker(args []string) error {
 
 		verified, err = ghClient.VerifyEvent(ctx, ghToken, githubapp.EventVerifyRequest{
 			TriggerType:     *triggerType,
+			WebhookSource:   plan.WebhookSource,
+			WebhookProvider: plan.WebhookProvider,
 			Automation:      auto,
 			Repo:            proj.Repo,
 			Event:           *eventName,
 			Label:           *labelName,
+			ExternalID:      plan.ExternalID,
 			ItemNumber:      *issueNum,
 			ClaimedActorID:  plan.EffectiveActorID,
 			AllowedActorIds: tree.Factory.GitHub.AllowedActorIds,
@@ -263,7 +270,13 @@ func runBroker(args []string) error {
 		if branchPrefix == "" {
 			branchPrefix = "factory/"
 		}
-		branchName = fmt.Sprintf("%s%s-%d-%d", branchPrefix, plan.AutomationID, verified.ItemNumber, time.Now().UTC().Unix()%100000)
+		if verified.ItemNumber > 0 {
+			branchName = fmt.Sprintf("%s%s-%d-%d", branchPrefix, plan.AutomationID, verified.ItemNumber, time.Now().UTC().Unix()%100000)
+		} else if plan.ExternalID != "" {
+			branchName = fmt.Sprintf("%s%s-%s-%d", branchPrefix, plan.AutomationID, sanitizeBranchSegment(plan.ExternalID), time.Now().UTC().Unix()%100000)
+		} else {
+			branchName = fmt.Sprintf("%s%s-0-%d", branchPrefix, plan.AutomationID, time.Now().UTC().Unix()%100000)
+		}
 		repoURL := strings.TrimRight(*githubGitURL, "/") + "/" + proj.Repo + ".git"
 
 		baseSHA, err = gitBroker.CloneAndBranch(ctx, repoURL, ghToken, wd, branchName, verified.BaseRef)
@@ -281,11 +294,32 @@ func runBroker(args []string) error {
 			promptBuilder.WriteString(fmt.Sprintf("- Item: #%d (%s)\n- Title: %s\n\n### Description\n%s\n",
 				verified.ItemNumber, verified.URL, verified.Title, verified.Body))
 		}
+		if plan.WebhookProvider == "generic" {
+			promptBuilder.WriteString("\n## Verified Webhook Context\n")
+			promptBuilder.WriteString(fmt.Sprintf("- Source: %s\n", plan.WebhookSource))
+			if *eventName != "" {
+				promptBuilder.WriteString(fmt.Sprintf("- Event: %s\n", *eventName))
+			}
+			if plan.ExternalID != "" {
+				promptBuilder.WriteString(fmt.Sprintf("- External ID: %s\n", plan.ExternalID))
+			}
+		}
 		if *deliveryID != "" {
 			promptBuilder.WriteString(fmt.Sprintf("\n- Delivery ID: %s\n", *deliveryID))
 		}
-	} else if *issueNum > 0 {
-		promptBuilder.WriteString(fmt.Sprintf("\n\nTarget Repository: %s\nIssue/PR Number: #%d\n", proj.Repo, *issueNum))
+	} else {
+		if *issueNum > 0 {
+			promptBuilder.WriteString(fmt.Sprintf("\n\nTarget Repository: %s\nIssue/PR Number: #%d\n", proj.Repo, *issueNum))
+		}
+		if plan.WebhookProvider == "generic" {
+			promptBuilder.WriteString(fmt.Sprintf("\n## Verified Webhook Context\n- Source: %s\n", plan.WebhookSource))
+			if *eventName != "" {
+				promptBuilder.WriteString(fmt.Sprintf("- Event: %s\n", *eventName))
+			}
+			if plan.ExternalID != "" {
+				promptBuilder.WriteString(fmt.Sprintf("- External ID: %s\n", plan.ExternalID))
+			}
+		}
 	}
 
 	if *promptFile != "" {
@@ -333,6 +367,8 @@ func runBroker(args []string) error {
 		commitMsg := fmt.Sprintf("factory(%s): %s", plan.AutomationID, proj.Repo)
 		if verified.ItemNumber > 0 {
 			commitMsg = fmt.Sprintf("factory(%s): address #%d", plan.AutomationID, verified.ItemNumber)
+		} else if plan.ExternalID != "" {
+			commitMsg = fmt.Sprintf("factory(%s): address %s", plan.AutomationID, plan.ExternalID)
 		}
 		headSHA, changedFiles, err = gitBroker.ValidateAndPushBranch(ctx, wd, ghToken, baseSHA, tree.Factory.GitHub.BranchPrefix, commitMsg)
 		if err != nil && !errors.Is(err, githubapp.ErrNoChanges) {
@@ -342,6 +378,8 @@ func runBroker(args []string) error {
 			prTitle := fmt.Sprintf("[factory/%s] Automated update", plan.AutomationID)
 			if verified.Title != "" {
 				prTitle = fmt.Sprintf("[factory] %s (#%d)", verified.Title, verified.ItemNumber)
+			} else if plan.ExternalID != "" {
+				prTitle = fmt.Sprintf("[factory/%s] %s", plan.AutomationID, plan.ExternalID)
 			}
 			prBody := buildPRBody(plan, verified, headSHA, changedFiles, res.Summary)
 			prRes, err = ghClient.EnsureDraftPR(ctx, ghToken, githubapp.DraftPRRequest{
@@ -371,6 +409,26 @@ func runBroker(args []string) error {
 		fmt.Printf("Summary:\n%s\n", res.Summary)
 	}
 	return nil
+}
+
+func sanitizeBranchSegment(raw string) string {
+	var b strings.Builder
+	for _, r := range raw {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_':
+			b.WriteRune(r)
+		case r == '.' || r == ':' || r == '/':
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if len(out) > 40 {
+		out = out[:40]
+	}
+	if out == "" {
+		return "ref"
+	}
+	return out
 }
 
 func defaultWorkdir(explicit string) string {

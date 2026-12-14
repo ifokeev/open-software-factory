@@ -19,6 +19,16 @@ import (
 var (
 	utcCronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 
+	providerIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
+	triggerIDPattern  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
+
+	validGitHubEvents = []string{
+		"issue_labeled",
+		"issue_comment_created",
+		"pr_review_submitted",
+		"push",
+	}
+
 	// Reject obvious embedded secrets or private key blocks inside factory YAML.
 	plaintextSecretPatterns = []*regexp.Regexp{
 		regexp.MustCompile(`ops_eyJ[A-Za-z0-9_-]{10,}`),
@@ -30,21 +40,25 @@ var (
 )
 
 type schemaSet struct {
-	factory      *jsonschema.Schema
-	runtime      *jsonschema.Schema
-	automation   *jsonschema.Schema
-	runnerPolicy *jsonschema.Schema
-	manifest     *jsonschema.Schema
+	factory        *jsonschema.Schema
+	secretProvider *jsonschema.Schema
+	trigger        *jsonschema.Schema
+	runtime        *jsonschema.Schema
+	automation     *jsonschema.Schema
+	runnerPolicy   *jsonschema.Schema
+	manifest       *jsonschema.Schema
 }
 
 func compileSchemas() (*schemaSet, error) {
 	c := jsonschema.NewCompiler()
 	files := map[string]string{
-		"https://open-software-factory.dev/schemas/osfs-0.1/factory.schema.json":       "schemas/factory.schema.json",
-		"https://open-software-factory.dev/schemas/osfs-0.1/runtime.schema.json":       "schemas/runtime.schema.json",
-		"https://open-software-factory.dev/schemas/osfs-0.1/automation.schema.json":    "schemas/automation.schema.json",
-		"https://open-software-factory.dev/schemas/osfs-0.1/runner-policy.schema.json": "schemas/runner-policy.schema.json",
-		"https://open-software-factory.dev/schemas/osfs-0.1/manifest.schema.json":      "schemas/manifest.schema.json",
+		"https://open-software-factory.dev/schemas/osfs-0.1/factory.schema.json":         "schemas/factory.schema.json",
+		"https://open-software-factory.dev/schemas/osfs-0.1/secret-provider.schema.json": "schemas/secret-provider.schema.json",
+		"https://open-software-factory.dev/schemas/osfs-0.1/trigger.schema.json":         "schemas/trigger.schema.json",
+		"https://open-software-factory.dev/schemas/osfs-0.1/runtime.schema.json":         "schemas/runtime.schema.json",
+		"https://open-software-factory.dev/schemas/osfs-0.1/automation.schema.json":      "schemas/automation.schema.json",
+		"https://open-software-factory.dev/schemas/osfs-0.1/runner-policy.schema.json":   "schemas/runner-policy.schema.json",
+		"https://open-software-factory.dev/schemas/osfs-0.1/manifest.schema.json":        "schemas/manifest.schema.json",
 	}
 	for id, path := range files {
 		raw, err := osf.SchemasFS.ReadFile(path)
@@ -71,6 +85,12 @@ func compileSchemas() (*schemaSet, error) {
 	var set schemaSet
 	var err error
 	if set.factory, err = load("https://open-software-factory.dev/schemas/osfs-0.1/factory.schema.json"); err != nil {
+		return nil, err
+	}
+	if set.secretProvider, err = load("https://open-software-factory.dev/schemas/osfs-0.1/secret-provider.schema.json"); err != nil {
+		return nil, err
+	}
+	if set.trigger, err = load("https://open-software-factory.dev/schemas/osfs-0.1/trigger.schema.json"); err != nil {
 		return nil, err
 	}
 	if set.runtime, err = load("https://open-software-factory.dev/schemas/osfs-0.1/runtime.schema.json"); err != nil {
@@ -132,6 +152,12 @@ func ValidateDir(rootDir string) (*FactoryTree, error) {
 		return nil, fmt.Errorf("factory.yaml schema validation failed: %w", err)
 	}
 
+	if err := validateSecretsDir(absRoot, schemas.secretProvider); err != nil {
+		return nil, err
+	}
+	if err := validateTriggerSchemas(absRoot, schemas.trigger); err != nil {
+		return nil, err
+	}
 	if err := validateRuntimeSchemas(absRoot, schemas.runtime); err != nil {
 		return nil, err
 	}
@@ -148,6 +174,162 @@ func ValidateDir(rootDir string) (*FactoryTree, error) {
 		return nil, err
 	}
 	return tree, nil
+}
+
+func validateSecretsDir(root string, schema *jsonschema.Schema) error {
+	dir := filepath.Join(root, "secrets")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("secrets/ directory is required and must contain at least one secret provider spec")
+		}
+		return err
+	}
+
+	providerCount := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() {
+			return fmt.Errorf("unexpected subdirectory secrets/%s (only <provider>.yaml and *.enc.yaml files are allowed)", name)
+		}
+		fullPath := filepath.Join(dir, name)
+		if strings.HasSuffix(name, ".enc.yaml") {
+			raw, err := os.ReadFile(fullPath)
+			if err != nil {
+				return err
+			}
+			if err := validateSOPSEncryptedYAML("secrets/"+name, raw); err != nil {
+				return err
+			}
+			continue
+		}
+		if name == "README.md" || name == ".gitkeep" {
+			continue
+		}
+		if filepath.Ext(name) != ".yaml" {
+			return fmt.Errorf("secrets/%s is not allowed (expected <provider>.yaml or <name>.enc.yaml; never commit plaintext credentials)", name)
+		}
+
+		id := strings.TrimSuffix(name, ".yaml")
+		if !providerIDPattern.MatchString(id) {
+			return fmt.Errorf("secrets/%s filename stem %q must match ^[a-zA-Z0-9][a-zA-Z0-9_-]*$", name, id)
+		}
+		providerCount++
+		raw, err := os.ReadFile(fullPath)
+		if err != nil {
+			return err
+		}
+		if err := checkNoPlaintextSecrets("secrets/"+name, string(raw)); err != nil {
+			return err
+		}
+		if err := validateYAMLAgainstSchema(raw, schema); err != nil {
+			return fmt.Errorf("secrets/%s schema validation failed: %w", name, err)
+		}
+	}
+	if providerCount == 0 {
+		return fmt.Errorf("secrets/ must contain at least one <provider>.yaml file")
+	}
+	return nil
+}
+
+func validateSOPSEncryptedYAML(contextName string, raw []byte) error {
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("%s YAML parse error: %w", contextName, err)
+	}
+	if len(doc) == 0 {
+		return fmt.Errorf("%s is empty (expected SOPS-encrypted YAML with sops metadata)", contextName)
+	}
+	sopsRaw, ok := doc["sops"]
+	if !ok {
+		return fmt.Errorf("%s must contain top-level 'sops:' encryption metadata (plaintext *.enc.yaml files are rejected)", contextName)
+	}
+	sopsMap, ok := sopsRaw.(map[string]any)
+	if !ok || len(sopsMap) == 0 {
+		return fmt.Errorf("%s has invalid 'sops:' metadata block", contextName)
+	}
+	for k, v := range doc {
+		if k == "sops" {
+			continue
+		}
+		if err := ensureAllLeafValuesEncrypted(contextName+"."+k, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureAllLeafValuesEncrypted(path string, val any) error {
+	switch typed := val.(type) {
+	case map[string]any:
+		for k, child := range typed {
+			if err := ensureAllLeafValuesEncrypted(path+"."+k, child); err != nil {
+				return err
+			}
+		}
+		return nil
+	case []any:
+		for i, child := range typed {
+			if err := ensureAllLeafValuesEncrypted(fmt.Sprintf("%s[%d]", path, i), child); err != nil {
+				return err
+			}
+		}
+		return nil
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" {
+			return nil
+		}
+		if !strings.HasPrefix(trimmed, "ENC[") {
+			return fmt.Errorf("%s contains unencrypted string value; encrypt *.enc.yaml files with SOPS before committing", path)
+		}
+		return nil
+	case nil:
+		return nil
+	default:
+		return fmt.Errorf("%s contains unencrypted scalar value (%T); encrypt *.enc.yaml files with SOPS before committing", path, typed)
+	}
+}
+
+func validateTriggerSchemas(root string, schema *jsonschema.Schema) error {
+	dir := filepath.Join(root, "triggers")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() {
+			return fmt.Errorf("unexpected subdirectory triggers/%s", name)
+		}
+		if name == "README.md" || name == ".gitkeep" {
+			continue
+		}
+		if filepath.Ext(name) != ".yaml" {
+			return fmt.Errorf("triggers/%s is not allowed (expected <trigger-name>.yaml)", name)
+		}
+		id := strings.TrimSuffix(name, ".yaml")
+		if id == "manual" {
+			return fmt.Errorf("triggers/manual.yaml uses reserved name 'manual' (built-in manual workflow_dispatch needs no file)")
+		}
+		if !triggerIDPattern.MatchString(id) {
+			return fmt.Errorf("triggers/%s filename stem %q must match ^[a-zA-Z0-9][a-zA-Z0-9_-]*$", name, id)
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return err
+		}
+		if err := checkNoPlaintextSecrets("triggers/"+name, string(raw)); err != nil {
+			return err
+		}
+		if err := validateYAMLAgainstSchema(raw, schema); err != nil {
+			return fmt.Errorf("triggers/%s schema validation failed: %w", name, err)
+		}
+	}
+	return nil
 }
 
 func validateRuntimeSchemas(root string, schema *jsonschema.Schema) error {
@@ -218,9 +400,38 @@ func ValidateTreeInvariants(tree *FactoryTree) error {
 	if tree.Factory.SchemaVersion != SchemaVersion {
 		return fmt.Errorf("factory.yaml schemaVersion must be %q", SchemaVersion)
 	}
+	if len(tree.Factory.SecretProviders) == 0 {
+		return fmt.Errorf("at least one secret provider must be defined under secrets/")
+	}
 	if len(tree.Runtimes) == 0 {
 		return fmt.Errorf("at least one runtime must be defined under runtimes/")
 	}
+
+	// Validate triggers/*.yaml (reject reserved 'manual' name and validate cron expressions).
+	for _, trigID := range SortedKeys(tree.Triggers) {
+		if trigID == "manual" {
+			return fmt.Errorf("triggers/manual.yaml uses reserved name 'manual'")
+		}
+		td := tree.Triggers[trigID]
+		if td.Type == "cron" {
+			if _, err := utcCronParser.Parse(td.Cron); err != nil {
+				return fmt.Errorf("triggers/%s.yaml invalid 5-field UTC cron %q: %w", trigID, td.Cron, err)
+			}
+		}
+	}
+
+	// Validate sops file paths don't traverse outside RootDir.
+	for _, spID := range SortedKeys(tree.Factory.SecretProviders) {
+		sp := tree.Factory.SecretProviders[spID]
+		if sp.Type == "sops" && !filepath.IsAbs(sp.File) && tree.RootDir != "" {
+			clean := filepath.Clean(filepath.Join(tree.RootDir, sp.File))
+			rel, err := filepath.Rel(tree.RootDir, clean)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("secret provider %q sops file %q escapes factory root", spID, sp.File)
+			}
+		}
+	}
+
 	if keyRef := tree.Factory.GitHub.AppPrivateKeyRef; keyRef != "" {
 		if err := checkNoPlaintextSecrets("github.appPrivateKeyRef", keyRef); err != nil {
 			return err
@@ -230,7 +441,7 @@ func ValidateTreeInvariants(tree *FactoryTree) error {
 			return fmt.Errorf("github.appPrivateKeyRef: %w", err)
 		}
 		if _, ok := tree.Factory.SecretProviders[providerID]; !ok {
-			return fmt.Errorf("github.appPrivateKeyRef references undeclared secretProvider %q", providerID)
+			return fmt.Errorf("github.appPrivateKeyRef references undeclared secret provider %q (check secrets/%s.yaml)", providerID, providerID)
 		}
 	}
 
@@ -250,7 +461,7 @@ func ValidateTreeInvariants(tree *FactoryTree) error {
 				return fmt.Errorf("project %q secret %q: %w", projID, envKey, err)
 			}
 			if _, ok := tree.Factory.SecretProviders[providerID]; !ok {
-				return fmt.Errorf("project %q secret %q references undeclared secretProvider %q", projID, envKey, providerID)
+				return fmt.Errorf("project %q secret %q references undeclared secret provider %q (check secrets/%s.yaml)", projID, envKey, providerID, providerID)
 			}
 		}
 	}
@@ -265,7 +476,10 @@ func ValidateTreeInvariants(tree *FactoryTree) error {
 		}
 	}
 
-	// Validate automations -> project, runtime, harness, prompt, cron expressions.
+	// Ensure hydrated trigger metadata is populated before checking automations.
+	hydrateAutomationTriggers(tree)
+
+	// Validate automations -> project, runtime, harness, prompt, and named trigger references.
 	for _, autoID := range SortedKeys(tree.Automations) {
 		auto := tree.Automations[autoID]
 		if strings.TrimSpace(auto.Prompt) == "" {
@@ -294,10 +508,39 @@ func ValidateTreeInvariants(tree *FactoryTree) error {
 			return fmt.Errorf("automation %q uses harness %q, which is not configured on runtime %q", autoID, harnessName, rtName)
 		}
 		for i, trig := range auto.Triggers {
-			if trig.Type == "cron" {
-				if _, err := utcCronParser.Parse(trig.Cron); err != nil {
-					return fmt.Errorf("automation %q trigger[%d] invalid 5-field UTC cron %q: %w", autoID, i, trig.Cron, err)
+			if trig.Name == "manual" {
+				if trig.Event != "" || trig.Label != "" {
+					return fmt.Errorf("automation %q trigger[%d] 'manual' cannot specify 'event' or 'label'", autoID, i)
 				}
+				continue
+			}
+			td, ok := tree.Triggers[trig.Name]
+			if !ok {
+				return fmt.Errorf("automation %q trigger[%d] references unknown trigger %q (expected triggers/%s.yaml)", autoID, i, trig.Name, trig.Name)
+			}
+			switch td.Type {
+			case "cron":
+				if trig.Event != "" || trig.Label != "" {
+					return fmt.Errorf("automation %q trigger[%d] references cron trigger %q and cannot specify 'event' or 'label'", autoID, i, trig.Name)
+				}
+			case "webhook":
+				switch td.Provider {
+				case "github":
+					if trig.Event == "" || !slices.Contains(validGitHubEvents, trig.Event) {
+						return fmt.Errorf("automation %q trigger[%d] uses github trigger %q so event must be one of %v", autoID, i, trig.Name, validGitHubEvents)
+					}
+				case "generic":
+					if trig.Label != "" {
+						return fmt.Errorf("automation %q trigger[%d] cannot specify 'label' with generic trigger %q", autoID, i, trig.Name)
+					}
+					if auto.ApprovalEnvironment == "" && !auto.TrustCloudflareHMAC {
+						return fmt.Errorf("automation %q uses generic webhook trigger %q and must set 'approvalEnvironment' (or explicitly opt out with 'trustCloudflareHmac: true')", autoID, trig.Name)
+					}
+				default:
+					return fmt.Errorf("automation %q trigger[%d] references webhook trigger %q with unsupported provider %q", autoID, i, trig.Name, td.Provider)
+				}
+			default:
+				return fmt.Errorf("automation %q trigger[%d] references trigger %q with unsupported type %q", autoID, i, trig.Name, td.Type)
 			}
 		}
 	}
