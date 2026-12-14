@@ -5,7 +5,7 @@ Open Software Factory assumes the coding CLI harness (and any repository code or
 ## Trust Zones & Blast Radius
 
 <p align="center">
-  <img src="./assets/secrets-boundaries.png" alt="Secret trust boundaries: 01 GIT REPO secrets/ (URI pointers only, op refs and *.enc.yaml, zero plaintext keys) to 02 EDGE Cloudflare (2 ingress tokens, webhook HMAC and dispatch, zero vault access) to 03 VM BROKER osf-broker (/etc/osf/env, resolves project allowlist, scrubs master tokens) to 04 VM AGENT osf-agent (Subscription CLI, scoped run secrets, redacted log streams)" width="100%" />
+  <img src="./assets/secrets-boundaries.png" alt="Secret trust boundaries: Secret flow goes 01 GIT REPO secrets/ (secrets/<id>.yaml and *.enc.yaml, zero plaintext keys in Git) to 02 VM BROKER osf-broker (/etc/osf/env 0600, resolves project allowlist, scrubs master vault tokens) to 03 VM AGENT osf-agent (codex and claude-code, scoped run secrets only, redacted log streams). Isolated separately below with zero vault access: OUTSIDE SECRET PATH CLOUDFLARE EDGE (holds only Cloudflare Worker webhook HMAC/Bearer auth and GITHUB_DISPATCH_TOKEN, never reads secrets/ or vaults, no direct VM access)." width="100%" />
 </p>
 
 | Component | Credentials Held | Network Exposure | Worst-Case Compromise Impact |
