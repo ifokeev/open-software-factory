@@ -34,7 +34,7 @@ my-factory/
 ├── triggers/                    # Shared Cloudflare webhooks & UTC cron schedules
 ├── runtimes/local.yaml          # Registered VM host, harnesses, runner labels, project allowlist
 ├── automations/fix-issue.md     # Markdown prompt + named trigger refs (triggers/*.yaml / manual)
-├── skills/pr-hygiene/SKILL.md   # Global skills (repo-local .agents/.codex/.claude skills win)
+├── skills/                      # Global skills (pr-hygiene, conventional-commits; repo-local wins)
 └── .github/workflows/           # validate-factory.yml, factory-dispatch.yml, deploy-ingress.yml
 ```
 

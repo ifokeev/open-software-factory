@@ -30,6 +30,16 @@ func TestInitProducesValidCompilableTree(t *testing.T) {
 		t.Fatal("expected starter template manifest to emit at least one route")
 	}
 
+	for _, slug := range []string{"pr-hygiene", "conventional-commits"} {
+		sk, ok := tree.Skills[slug]
+		if !ok {
+			t.Fatalf("expected starter skill %q to exist in scaffolded tree", slug)
+		}
+		if sk.Name != slug || sk.Description == "" || sk.Body == "" {
+			t.Fatalf("unexpected starter skill metadata for %q: %+v", slug, sk)
+		}
+	}
+
 	// Refuses non-empty dir without --force.
 	if _, err := Init(dir, false); err == nil {
 		t.Fatal("expected Init to refuse non-empty directory without force")
