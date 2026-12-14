@@ -16,19 +16,24 @@
   "properties": {
     "enabled": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "When false, this automation is omitted from active routes and UTC crons."
     },
     "project": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Project ID key declared in `factory.yaml`."
     },
     "runtime": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Optional runtime filename stem overriding `project.defaultRuntime`."
     },
     "harness": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Optional CLI harness name overriding `defaults.harness`."
     },
     "concurrency": {
       "type": "string",
+      "description": "Per-target concurrency policy.",
       "enum": [
         "queue",
         "cancel",
@@ -37,10 +42,12 @@
     },
     "timeout": {
       "type": "string",
+      "description": "Optional Go duration override (e.g. `30m`, `1h`).",
       "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
     },
     "approvalEnvironment": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "GitHub Environment name pausing between `plan` and `execute` for human review (required for generic webhooks unless `trustCloudflareHmac: true`)."
     },
     "trustCloudflareHmac": {
       "type": "boolean",
@@ -49,6 +56,7 @@
     },
     "triggers": {
       "type": "array",
+      "description": "Non-empty list of trigger names (`triggers/<name>.yaml` or `manual`) or `{name, event?, label?}` filter objects.",
       "minItems": 1,
       "items": {
         "$ref": "#/$defs/triggerRef"

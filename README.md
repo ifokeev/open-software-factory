@@ -42,6 +42,7 @@ my-factory/
 
 Example automation (`automations/fix-issue.md`):
 
+<!-- osf-schema: automation -->
 ```markdown
 ---
 enabled: true

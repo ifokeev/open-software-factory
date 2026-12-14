@@ -26,7 +26,8 @@
       "description": "When false, this trigger is suppressed across Cloudflare ingress, UTC cron ticks, and manifests."
     },
     "description": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Optional human-readable summary of this trigger."
     },
     "cron": {
       "$ref": "#/$defs/nonEmptyString",
@@ -42,6 +43,7 @@
     },
     "auth": {
       "type": "object",
+      "description": "Webhook signature/token verification referencing a Cloudflare Worker secret binding (`auth.secretBinding`).",
       "required": [
         "secretBinding"
       ],

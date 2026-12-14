@@ -19,13 +19,16 @@
   "properties": {
     "schemaVersion": {
       "type": "string",
-      "const": "osfs/0.1"
+      "const": "osfs/0.1",
+      "description": "Spec version compiled by `osf compile`."
     },
     "factoryName": {
-      "$ref": "#/$defs/nonEmptyString"
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Factory display name from `factory.yaml`."
     },
     "allowedActorIds": {
       "type": "array",
+      "description": "Numeric GitHub user IDs allowed to initiate webhook dispatches.",
       "minItems": 1,
       "uniqueItems": true,
       "items": {
@@ -106,6 +109,7 @@
     },
     "routes": {
       "type": "array",
+      "description": "Compiled webhook routing entries matching incoming requests to automations.",
       "items": {
         "type": "object",
         "required": [
@@ -162,6 +166,7 @@
     },
     "cronJobs": {
       "type": "array",
+      "description": "Compiled 5-field UTC cron schedule entries dispatched on Worker minute ticks.",
       "items": {
         "type": "object",
         "required": [

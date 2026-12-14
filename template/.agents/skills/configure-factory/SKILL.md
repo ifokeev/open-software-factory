@@ -20,6 +20,7 @@ Use this skill whenever the operator asks you to create, modify, or debug config
 
 Required top-level keys: `schemaVersion`, `name`, `github`, `projects`, `defaults`. Optional: `mesh`.
 
+<!-- osf-schema: factory -->
 ```yaml
 schemaVersion: "osfs/0.1"
 name: my-factory
@@ -86,6 +87,7 @@ Defines one Cloudflare trigger entry. The filename stem becomes `<name>`. The na
 
 Forbids `cron`. Requires `provider` (`github` or `generic`) and `auth`:
 
+<!-- osf-schema: trigger -->
 ```yaml
 # triggers/sentry.yaml
 type: webhook
@@ -111,6 +113,7 @@ For GitHub webhooks (`provider: github`), set `auth.type: hmac-sha256` (or omit 
 
 Forbids `provider`, `auth`, `deliveryIdHeader`, `eventHeader`, `eventField`, `externalIdField`, and `rateLimitPerHour`:
 
+<!-- osf-schema: trigger -->
 ```yaml
 # triggers/weekday-morning.yaml
 type: cron
@@ -127,6 +130,7 @@ Remember: `auth.secretBinding` names a secret configured in Cloudflare Worker se
 
 Defines a local or remote execution host. Required keys: `location`, `os`, `arch`, `slots`, `isolation`, `runnerLabels`, `harnesses`, `projects`.
 
+<!-- osf-schema: runtime -->
 ```yaml
 description: "Primary Linux runner VM"        # Optional
 location: local                               # "local" | "remote"
@@ -154,6 +158,7 @@ ssh:                                          # Optional
 
 YAML frontmatter (`enabled?`, `project`, `runtime?`, `harness?`, `concurrency`, `timeout?`, `approvalEnvironment?`, `trustCloudflareHmac?`, `triggers`) followed by the Markdown task prompt.
 
+<!-- osf-schema: automation -->
 ```markdown
 ---
 enabled: true

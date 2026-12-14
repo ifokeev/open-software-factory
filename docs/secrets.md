@@ -24,6 +24,7 @@ Host provider credentials (`OP_SERVICE_ACCOUNT_TOKEN`, `SOPS_AGE_KEY_FILE`, `BWS
 1. Create a dedicated 1Password vault for automation (e.g., `factory-my-app-prod`) and a 1Password Service Account with read access **only** to that vault.
 2. Declare `secrets/op-app.yaml`:
 
+   <!-- osf-schema: secret-provider -->
    ```yaml
    description: "Dedicated 1Password automation vault"
    type: 1password
@@ -66,6 +67,7 @@ Host provider credentials (`OP_SERVICE_ACCOUNT_TOKEN`, `SOPS_AGE_KEY_FILE`, `BWS
 
 3. Declare `secrets/sops-prod.yaml`:
 
+   <!-- osf-schema: secret-provider -->
    ```yaml
    description: "Git-committed SOPS age-encrypted project secrets"
    type: sops
@@ -93,6 +95,7 @@ Host provider credentials (`OP_SERVICE_ACCOUNT_TOKEN`, `SOPS_AGE_KEY_FILE`, `BWS
 
 Used out of the box in `osf init` (`secrets/local-env.yaml`):
 
+<!-- osf-schema: secret-provider -->
 ```yaml
 description: "Local host environment variable secrets provider"
 type: env

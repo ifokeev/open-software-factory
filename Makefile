@@ -2,7 +2,7 @@ VERSION ?= dev
 PREFIX ?= $(HOME)/.local
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: test test-cf test-security tf-validate test-all build build-all install fmt vet tidy clean
+.PHONY: test test-cf test-security tf-validate test-all gen-docs check-docs build build-all install fmt vet tidy clean
 
 test:
 	go test -v -race ./...
@@ -19,6 +19,13 @@ tf-validate:
 	cd infra/terraform/modules/osf-headscale && terraform init -backend=false >/dev/null && terraform validate && rm -rf .terraform .terraform.lock.hcl
 
 test-all: vet test test-cf tf-validate
+
+gen-docs:
+	go run ./cmd/osf-docgen
+	go run ./cmd/osf compile template --out cloudflare-ingress/src/manifest.json
+
+check-docs:
+	go run ./cmd/osf-docgen --check
 
 vet:
 	go vet ./...

@@ -28,14 +28,16 @@ make build          # Build static ./bin/osf and ./bin/osf-run for the host OS
 make install        # Build and install osf + osf-run into ~/.local/bin (override with PREFIX=...)
 make test-all       # Run go vet, Go race tests, Cloudflare Worker typecheck + tests, and Terraform checks
 make test-security  # Run the adversarial security suite in tests/security/
+make gen-docs       # Regenerate schema tables in docs/ and recompile cloudflare-ingress/src/manifest.json
+make check-docs     # Fail if any generated Markdown schema table is out of sync
 make build-all      # Cross-compile static CGO_ENABLED=0 binaries (darwin/linux, arm64/amd64)
 make fmt            # Format Go source files with gofmt
 ```
 
 ## Pull Requests
 
-1. Run `make test-all` locally before opening or updating a pull request.
-2. Keep `schemas/*.schema.json`, Go structs, tests, and `docs/spec-reference.md` or `docs/cli-reference.md` synchronized when changing flags or specification fields.
+1. Run `make test-all` locally before opening or updating a pull request (`go test ./...` automatically verifies generated schema tables, tagged YAML doc examples, `cloudflare-ingress/src/manifest.json` parity, and Markdown links).
+2. Run `make gen-docs` whenever you change `schemas/*.schema.json` or `template/` so `docs/spec-reference.md` and `cloudflare-ingress/src/manifest.json` stay synchronized.
 3. Add or update adversarial test cases under `tests/security/` for any change affecting trust boundaries, secret scrubbing, or Git push guards.
 
 ## Releasing
