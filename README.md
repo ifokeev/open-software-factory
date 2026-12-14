@@ -140,3 +140,7 @@ See [Security Model](./docs/security.md) for trust boundaries, host-immutable ru
 ## Contributing
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for local build instructions, test targets, repository layout, and release workflows.
+
+<p align="center">
+  <img src="./docs/assets/footer.png" alt="Open Software Factory — Own your autonomous coding workflows (osfs/0.1)" width="100%" />
+</p>
