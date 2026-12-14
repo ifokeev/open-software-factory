@@ -18,10 +18,6 @@ github:
   allowedActorIds: [101, 202]
   branchPrefix: "factory/"
   draftPrOnly: true
-secretProviders:
-  env:
-    type: env
-    prefix: "OSF_"
 projects:
   app:
     repo: "org/app"
@@ -30,6 +26,10 @@ defaults:
   harness: codex
   timeout: 15m
   maxConcurrentRuns: 1
+`), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "secrets"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "secrets/env.yaml"), []byte(`type: env
+prefix: "OSF_"
 `), 0o644)
 	_ = os.MkdirAll(filepath.Join(dir, "runtimes"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "runtimes/vm1.yaml"), []byte(`location: remote

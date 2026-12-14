@@ -75,9 +75,11 @@ osf resolve-dispatch [flags]
 | `--factory-dir` | `.` | Path to factory repository root |
 | `--automation` | `""` | Automation ID (`automations/<id>.md`) |
 | `--repo` | `""` | Target repository (`owner/name`) |
-| `--trigger-type` | `"manual"` | Trigger source: `manual`, `github`, or `cron` |
-| `--event` | `""` | GitHub event name when `--trigger-type=github` |
-| `--label` | `""` | Optional label name when `--trigger-type=github` |
+| `--trigger-type` | `"manual"` | Trigger source: `manual`, `webhook`, or `cron` |
+| `--webhook-source` | `""` | Trigger filename stem under `triggers/<source>.yaml` when `--trigger-type=webhook` |
+| `--event` | `""` | Webhook event name when `--trigger-type=webhook` |
+| `--label` | `""` | Optional label name when `--trigger-type=webhook` (`provider: github`) |
+| `--external-id` | `""` | Optional bounded external reference ID when `--trigger-type=webhook` |
 | `--actor-id` | `0` | Numeric GitHub user ID |
 | `--item-number` | `0` | Optional GitHub issue or PR number |
 | `--runtime` | `""` | Optional runtime override |
@@ -145,9 +147,11 @@ osf-run --automation <id> --repo <owner/name> --actor-id <id> [flags]
 | `--repo` | *(required)* | Target repository (`owner/name`) |
 | `--actor-id` | *(required)* | Positive numeric GitHub actor ID |
 | `--issue` | `0` | Optional GitHub issue or PR number |
-| `--trigger-type` | `"manual"` | Trigger source: `manual`, `github`, or `cron` |
-| `--event` | `""` | GitHub event name when `--trigger-type=github` |
-| `--label` | `""` | Optional label filter when `--trigger-type=github` |
+| `--trigger-type` | `"manual"` | Trigger source: `manual`, `webhook`, or `cron` |
+| `--webhook-source` | `""` | Trigger filename stem under `triggers/<source>.yaml` when `--trigger-type=webhook` |
+| `--event` | `""` | Webhook event name when `--trigger-type=webhook` |
+| `--label` | `""` | Optional label filter when `--trigger-type=webhook` (`provider: github`) |
+| `--external-id` | `""` | Optional bounded external reference ID when `--trigger-type=webhook` |
 | `--delivery-id` | `""` | Optional webhook/dispatch correlation ID |
 | `--workdir` | `""` | Target working directory (auto-cloned inside `workdirRoot` when `--clone-and-pr` is set) |
 | `--policy-file` | `""` | Path to `runner-policy.yaml` (auto-loads `/etc/osf/runner-policy.yaml` when present) |

@@ -161,13 +161,15 @@ func TestMintRepoTokenVerifyEventAndEnsureDraftPR(t *testing.T) {
 		ID:      "fix-issue",
 		Project: "my-app",
 		Triggers: []spec.Trigger{
-			{Type: "github", Event: "issue_labeled", Label: "autopilot"},
+			{Type: "webhook", Source: "github", Event: "issue_labeled", Label: "autopilot"},
 		},
 	}
 
 	// Valid issue_labeled by allowlisted actor passes.
 	ev, err := client.VerifyEvent(context.Background(), tok.Token, EventVerifyRequest{
-		TriggerType:     "github",
+		TriggerType:     "webhook",
+		WebhookSource:   "github",
+		WebhookProvider: "github",
 		Automation:      auto,
 		Repo:            "myorg/my-app",
 		Event:           "issue_labeled",
@@ -185,7 +187,9 @@ func TestMintRepoTokenVerifyEventAndEnsureDraftPR(t *testing.T) {
 
 	// Spoofed ClaimedActorID when actual GitHub event actor is 999999 fails closed.
 	if _, err := client.VerifyEvent(context.Background(), tok.Token, EventVerifyRequest{
-		TriggerType:     "github",
+		TriggerType:     "webhook",
+		WebhookSource:   "github",
+		WebhookProvider: "github",
 		Automation:      auto,
 		Repo:            "myorg/my-app",
 		Event:           "issue_labeled",

@@ -11,11 +11,11 @@ import (
 
 // StagedSkills records which global skills were staged vs. overridden by repo-local skills.
 type StagedSkills struct {
-	CodexHome     string
-	StagedGlobal  []string
-	SkippedLocal  []string
-	createdFiles  []string
-	createdDirs   []string
+	CodexHome    string
+	StagedGlobal []string
+	SkippedLocal []string
+	createdFiles []string
+	createdDirs  []string
 }
 
 // Cleanup restores writable permissions inside the ephemeral CODEX_HOME and removes it.

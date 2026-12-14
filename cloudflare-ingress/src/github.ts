@@ -42,6 +42,46 @@ interface RawWebhookPayload {
   };
 }
 
+const EXTERNAL_ID_RE = /^[a-zA-Z0-9._:/-]{1,128}$/;
+const EVENT_TOKEN_RE = /^[a-zA-Z0-9._:-]{1,64}$/;
+
+/**
+ * Extracts and validates bounded reference values from arbitrary JSON webhooks (never raw prose).
+ */
+export function extractJsonString(payload: unknown, dottedPath?: string): string {
+  if (!dottedPath || !payload || typeof payload !== "object") {
+    return "";
+  }
+  let cur: unknown = payload;
+  for (const part of dottedPath.split(".")) {
+    if (!cur || typeof cur !== "object" || Array.isArray(cur)) {
+      return "";
+    }
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  if (typeof cur === "string") {
+    return cur.trim();
+  }
+  if (typeof cur === "number" && Number.isFinite(cur)) {
+    return String(cur);
+  }
+  return "";
+}
+
+export function sanitizeEventToken(raw: string): string {
+  const trimmed = raw.trim();
+  return EVENT_TOKEN_RE.test(trimmed) ? trimmed : "";
+}
+
+export function sanitizeExternalId(raw: string): string {
+  const trimmed = raw.trim();
+  return EXTERNAL_ID_RE.test(trimmed) ? trimmed : "";
+}
+
+/**
+ * Collapses GitHub webhook delivery headers and JSON action payloads into strict reference pointers.
+ * Never extracts prompt bodies, comment text, or secrets.
+ */
 export function normalizeGitHubWebhook(
   eventHeader: string | null,
   deliveryId: string | null,
@@ -125,11 +165,28 @@ export function normalizeGitHubWebhook(
   }
 }
 
-export function matchRoutes(manifest: Manifest, ev: NormalizedGitHubEvent): ManifestRoute[] {
+export function matchGitHubRoutes(
+  manifest: Manifest,
+  source: string,
+  ev: NormalizedGitHubEvent,
+): ManifestRoute[] {
   return manifest.routes.filter((route) => {
+    if (route.source !== source || route.provider !== "github") return false;
     if (route.repo !== ev.repo) return false;
-    if (route.event !== ev.event) return false;
+    if ((route.event ?? "") !== ev.event) return false;
     if (route.label && route.label !== (ev.label ?? "")) return false;
+    return true;
+  });
+}
+
+export function matchGenericRoutes(
+  manifest: Manifest,
+  source: string,
+  eventName: string,
+): ManifestRoute[] {
+  return manifest.routes.filter((route) => {
+    if (route.source !== source || route.provider !== "generic") return false;
+    if (route.event && route.event !== eventName) return false;
     return true;
   });
 }
@@ -167,7 +224,7 @@ export async function dispatchWorkflow(
   }
 }
 
-const RUN_TITLE_RE = /^([^\s·]+)\s+·\s+([^\s(]+?)(?:\s+#(\d+))?\s+\((github|cron|manual)\)$/;
+const RUN_TITLE_RE = /^([^\s·]+)\s+·\s+([^\s(]+?)(?:\s+#(\d+))?\s+\((webhook|cron|manual)\)$/;
 
 export function parseWorkflowRunTitle(title: string): {
   automationId?: string;

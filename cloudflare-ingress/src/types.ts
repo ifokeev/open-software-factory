@@ -2,16 +2,39 @@ import type { IngressGuardDO } from "./guard-do.js";
 
 export type ConcurrencyMode = "queue" | "cancel" | "ignore";
 
+export type WebhookProvider = "generic" | "github";
+
 export type GitHubEventKind =
   | "issue_labeled"
   | "issue_comment_created"
   | "pr_review_submitted"
   | "push";
 
+export interface ManifestWebhookAuth {
+  type: "hmac-sha256" | "bearer";
+  secretBinding: string;
+  signatureHeader?: string;
+  signaturePrefix?: string;
+  authHeader?: string;
+}
+
+export interface ManifestWebhook {
+  id: string;
+  provider: WebhookProvider;
+  auth: ManifestWebhookAuth;
+  deliveryIdHeader?: string;
+  eventHeader?: string;
+  eventField?: string;
+  externalIdField?: string;
+  rateLimitPerHour?: number;
+}
+
 export interface ManifestTrigger {
-  type: "cron" | "github" | "manual";
+  type: "cron" | "webhook" | "manual";
+  name?: string;
+  source?: string;
   cron?: string;
-  event?: GitHubEventKind;
+  event?: string;
   label?: string;
 }
 
@@ -25,6 +48,7 @@ export interface ManifestAutomation {
   concurrency: ConcurrencyMode;
   timeout: string;
   approvalEnvironment?: string;
+  trustCloudflareHmac?: boolean;
   triggers: ManifestTrigger[];
 }
 
@@ -32,7 +56,9 @@ export interface ManifestRoute {
   automationId: string;
   project: string;
   repo: string;
-  event: GitHubEventKind;
+  source: string;
+  provider: WebhookProvider;
+  event?: string;
   label?: string;
   runtime: string;
   concurrency: ConcurrencyMode;
@@ -43,6 +69,7 @@ export interface ManifestCron {
   project: string;
   repo: string;
   cron: string;
+  triggerName?: string;
   runtime: string;
   concurrency: ConcurrencyMode;
 }
@@ -51,6 +78,7 @@ export interface Manifest {
   schemaVersion: string;
   factoryName: string;
   allowedActorIds: number[];
+  webhooks?: ManifestWebhook[];
   routes: ManifestRoute[];
   cronJobs: ManifestCron[];
   automations?: ManifestAutomation[];
@@ -69,9 +97,11 @@ export interface NormalizedGitHubEvent {
 export interface WorkflowDispatchInputs {
   automationId: string;
   repo: string;
-  triggerType: "github" | "cron" | "manual";
+  triggerType: "webhook" | "cron" | "manual";
+  webhookSource: string;
   event: string;
   label: string;
+  externalId: string;
   actorId: string;
   itemNumber: string;
   deliveryId: string;
@@ -87,12 +117,16 @@ export type IngressEventKind =
   | "webhook_dispatched"
   | "webhook_duplicate"
   | "webhook_rate_limited"
+  | "webhook_rejected"
+  | "webhook_ignored"
   | "cron_dispatched";
 
 export interface IngressEvent {
   id: number;
   ts: number;
   kind: IngressEventKind;
+  source?: string;
+  deliveryId?: string;
   automationId: string;
   repo: string;
   detail: string;
@@ -102,6 +136,8 @@ export interface IngressStats {
   totalDispatched: number;
   totalDuplicates: number;
   totalRateLimited: number;
+  totalRejected: number;
+  totalIgnored: number;
   totalCronDispatched: number;
   recentEvents: IngressEvent[];
 }
@@ -175,4 +211,5 @@ export interface Env {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   DASHBOARD_DEV_BYPASS_ACCESS?: string;
+  [key: string]: unknown;
 }

@@ -4,11 +4,16 @@ Open Software Factory assumes the coding CLI harness (and any repository code or
 
 ## Trust Zones & Blast Radius
 
+<p align="center">
+  <img src="./assets/secrets-boundaries.png" alt="Secret trust boundaries: 01 GIT REPO secrets/ (URI pointers only, op refs and *.enc.yaml, zero plaintext keys) to 02 EDGE Cloudflare (2 ingress tokens, webhook HMAC and dispatch, zero vault access) to 03 VM BROKER osf-broker (/etc/osf/env, resolves project allowlist, scrubs master tokens) to 04 VM AGENT osf-agent (Subscription CLI, scoped run secrets, redacted log streams)" width="100%" />
+</p>
+
 | Component | Credentials Held | Network Exposure | Worst-Case Compromise Impact |
 | --- | --- | --- | --- |
-| **Cloudflare Ingress Worker** | `GITHUB_WEBHOOK_SECRET`, fine-grained `GITHUB_DISPATCH_TOKEN` (`actions:write` on control repo only) | Public HTTPS (`POST /webhooks/github`) + optional Cloudflare WAF | Attacker can only send `workflow_dispatch` reference pointers; control repo re-validates via GitHub API and host policy. |
-| **Private Control Repo (`main`)** | None (`workflow_dispatch` only; Cloudflare deploy Env holds CF deploy token) | GitHub private repo + signed-commit ruleset | Requires compromised operator signing key to alter `factory.yaml` or workflows. |
-| **VM Broker (`osf-broker`)** | Host `/etc/osf/env` (per-runtime provider token, `0600`), ephemeral 1h single-repo GitHub App token | Outbound HTTPS only; **zero** public inbound ports | Bounded to repositories listed in `/etc/osf/runner-policy.yaml` and vaults accessible to that single VM's token. |
+| **Git Repo (`secrets/`)** | Zero plaintext secrets — only URI pointers (`op-app://...`) or SOPS-encrypted `secrets/*.enc.yaml` (`ENC[...]`) | Private GitHub repo + signed `main` ruleset | Requires compromised SOPS age key or external provider token to decrypt. |
+| **Cloudflare Ingress Worker** | Webhook auth bindings (`GITHUB_WEBHOOK_SECRET`, optional `WEBHOOK_SECRET_*`), fine-grained `GITHUB_DISPATCH_TOKEN` (`actions:write` on control repo only) | Public HTTPS (`POST /webhooks/<source>`) + optional Cloudflare WAF | Attacker can only send `workflow_dispatch` reference pointers; GitHub webhooks re-verify via GitHub API, and generic webhooks pause at `approvalEnvironment` by default. |
+| **Private Control Repo (`main`)** | None (`workflow_dispatch` only; `cloudflare-ingress` Env holds CF deploy token) | GitHub private repo + signed-commit ruleset | Requires compromised operator signing key to alter `factory.yaml`, `secrets/`, `triggers/`, or workflows. |
+| **VM Broker (`osf-broker`)** | Host `/etc/osf/env` (per-runtime provider token or SOPS age key path, `0600`), ephemeral 1h single-repo GitHub App token | Outbound HTTPS only; **zero** public inbound ports | Bounded to repositories listed in `/etc/osf/runner-policy.yaml` and vaults/files accessible to that single VM. |
 | **VM Agent (`osf-agent`)** | Local CLI subscription (`~/.codex/auth.json`) + project-allowlisted secrets only | Inherits VM outbound rules; cannot SSH to operators or peer VMs | Cannot read `/etc/osf/env`, master vault tokens, or GitHub App credentials; cannot push to protected branches or `.github/workflows/**`. |
 
 ## Enforced Controls
@@ -27,7 +32,14 @@ Before launching any harness, `osf-run` enforces `/etc/osf/runner-policy.yaml` (
 - Triggering actor must appear in `allowedActorIds`.
 - Harness command must match `allowedHarnesses`.
 - Working directory must resolve inside `workdirRoot`.
-- `specSha256` hashes `factory.yaml`, `runtimes/*.yaml`, `automations/*.md`, and `skills/*/SKILL.md` so `osf runtime status` detects any drift between Git and the VM.
+- `specSha256` hashes `factory.yaml`, `secrets/*.yaml`, `triggers/*.yaml`, `runtimes/*.yaml`, `automations/*.md`, and `skills/*/SKILL.md` so `osf runtime status` detects any drift between Git and the VM.
+
+### 1b. Strictly Validated `secrets/` Directory
+
+All credential providers (`secrets/<id>.yaml`) and optional SOPS-encrypted bundles (`secrets/*.enc.yaml`) live in `secrets/`:
+
+- `osf validate` rejects `.env`, `.key`, `.pem`, `.json`, and plaintext values anywhere in `secrets/` or `triggers/`.
+- Every `secrets/*.enc.yaml` file must contain a top-level `sops:` metadata block and have every leaf value encrypted (`ENC[...]`), preventing unencrypted values from being committed under `secrets/`.
 
 ### 2. Double-Layer Env Scrubbing & Stream Redaction
 
@@ -48,7 +60,9 @@ Only secrets explicitly declared under `projects.<id>.secrets` are injected (`en
 When `--clone-and-pr` is set:
 
 - `osf-run` parses the GitHub App PEM key in memory via `githubapp.ParseRSAPrivateKey` and mints a **1-hour installation token scoped strictly to the single target repo**.
-- `VerifyEvent` re-fetches the issue, comment, PR, or review directly from the GitHub API rather than trusting `workflow_dispatch` inputs, verifies the actor against `allowedActorIds`, and **rejects external-fork pull requests**.
+- `VerifyEvent` handles `webhook` triggers by preset:
+  - For `provider: github`, `VerifyEvent` re-fetches the issue, comment, PR, or review directly from the GitHub API rather than trusting `workflow_dispatch` inputs, verifies the actor against `allowedActorIds`, and **rejects external-fork pull requests**.
+  - For `provider: generic`, `osf validate` and `ResolveDispatch` require `approvalEnvironment` unless `trustCloudflareHmac: true` is explicitly declared, and `externalId` values are strictly bounded by `^[a-zA-Z0-9._:/-]{1,128}$` (raw webhook bodies are never forwarded).
 - If `--verify-commit-sig` is enabled, `osf-run` verifies the GPG/SSH commit signature on the control repo checkout before reading any automation prompt.
 
 ### 4. Branch & Workflow File Guardrails

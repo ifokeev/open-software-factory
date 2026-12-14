@@ -36,10 +36,13 @@ type ScopedToken struct {
 // EventVerifyRequest describes the parameters passed to VerifyEvent.
 type EventVerifyRequest struct {
 	TriggerType     string
+	WebhookSource   string
+	WebhookProvider string
 	Automation      spec.Automation
 	Repo            string
 	Event           string
 	Label           string
+	ExternalID      string
 	ItemNumber      int
 	ClaimedActorID  int64
 	AllowedActorIds []int64
@@ -255,10 +258,33 @@ func (c *Client) VerifyEvent(ctx context.Context, token string, req EventVerifyR
 		}
 		return out, nil
 
-	case "github":
-		if !hasGitHubTrigger(req.Automation, req.Event, req.Label) {
-			return nil, fmt.Errorf("event verification failed: automation %q does not allow event %q", req.Automation.ID, req.Event)
+	case "webhook":
+		provider := req.WebhookProvider
+		if provider == "" {
+			// Fallback inference when caller omits WebhookProvider on GitHub events.
+			if req.Event == "issue_labeled" || req.Event == "issue_comment_created" ||
+				req.Event == "pr_review_submitted" || req.Event == "push" {
+				provider = "github"
+			} else {
+				provider = "generic"
+			}
 		}
+		if !hasWebhookTrigger(req.Automation, req.WebhookSource, provider, req.Event, req.Label) {
+			return nil, fmt.Errorf("event verification failed: automation %q does not allow webhook source %q (event=%q)", req.Automation.ID, req.WebhookSource, req.Event)
+		}
+
+		if provider == "generic" {
+			if req.Automation.ApprovalEnvironment == "" && !req.Automation.TrustCloudflareHMAC {
+				return nil, fmt.Errorf("event verification failed: generic webhook automation %q requires approvalEnvironment or trustCloudflareHmac", req.Automation.ID)
+			}
+			if !slices.Contains(req.AllowedActorIds, req.ClaimedActorID) {
+				return nil, fmt.Errorf("event verification failed: actorId %d not in allowedActorIds", req.ClaimedActorID)
+			}
+			out.VerifiedActorID = req.ClaimedActorID
+			out.BaseRef = repoMeta.DefaultBranch
+			return out, nil
+		}
+
 		if req.Event == "push" {
 			if !slices.Contains(req.AllowedActorIds, req.ClaimedActorID) {
 				return nil, fmt.Errorf("event verification failed: push actorId %d not in allowedActorIds", req.ClaimedActorID)
@@ -309,12 +335,28 @@ func (c *Client) VerifyEvent(ctx context.Context, token string, req EventVerifyR
 	}
 }
 
-func hasGitHubTrigger(auto spec.Automation, event, label string) bool {
+func hasWebhookTrigger(auto spec.Automation, source, provider, event, label string) bool {
 	for _, t := range auto.Triggers {
-		if t.Type != "github" || t.Event != event {
+		if t.Type != "" && t.Type != "webhook" {
 			continue
 		}
-		if t.Label != "" && label != "" && t.Label != label {
+		trigSource := t.Name
+		if trigSource == "" {
+			trigSource = t.Source
+		}
+		if source != "" && trigSource != source {
+			continue
+		}
+		if provider == "github" {
+			if t.Event != event {
+				continue
+			}
+			if t.Label != "" && label != "" && t.Label != label {
+				continue
+			}
+			return true
+		}
+		if t.Event != "" && t.Event != event {
 			continue
 		}
 		return true

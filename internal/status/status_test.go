@@ -37,10 +37,6 @@ github:
   allowedActorIds: [2017148]
   branchPrefix: "factory/"
   draftPrOnly: true
-secretProviders:
-  local-env:
-    type: env
-    prefix: "OSF_DEV_"
 projects:
   my-app:
     repo: "myorg/my-app"
@@ -49,6 +45,25 @@ defaults:
   harness: codex
   timeout: 30m
   maxConcurrentRuns: 2
+`)
+	write("secrets/local-env.yaml", `type: env
+prefix: "OSF_DEV_"
+`)
+	write("triggers/github.yaml", `type: webhook
+provider: github
+auth:
+  type: hmac-sha256
+  secretBinding: GITHUB_WEBHOOK_SECRET
+`)
+	write("triggers/nightly-315.yaml", `type: cron
+cron: "15 3 * * *"
+`)
+	write("triggers/hourly-disabled.yaml", `type: cron
+cron: "0 * * * *"
+`)
+	write("triggers/paused-trig.yaml", `type: cron
+enabled: false
+cron: "*/10 * * * *"
 `)
 	write("runtimes/local.yaml", `location: local
 os: linux
@@ -68,8 +83,8 @@ enabled: true
 project: my-app
 concurrency: ignore
 triggers:
-  - type: cron
-    cron: "15 3 * * *"
+  - nightly-315
+  - paused-trig
 ---
 Update minor dependencies safely.
 `)
@@ -79,10 +94,10 @@ project: my-app
 concurrency: queue
 approvalEnvironment: prod-gate
 triggers:
-  - type: github
+  - name: github
     event: issue_labeled
     label: "autopilot"
-  - type: manual
+  - manual
 ---
 Fix labeled issue.
 `)
@@ -91,8 +106,7 @@ enabled: false
 project: my-app
 concurrency: ignore
 triggers:
-  - type: cron
-    cron: "0 * * * *"
+  - hourly-disabled
 ---
 Disabled automation must not schedule.
 `)
@@ -105,8 +119,8 @@ Disabled automation must not schedule.
 }
 
 func TestParseRunTitle(t *testing.T) {
-	p1, ok := ParseRunTitle("fix-issue · myorg/my-app #42 (github)")
-	if !ok || p1.AutomationID != "fix-issue" || p1.Repo != "myorg/my-app" || p1.ItemNumber != 42 || p1.TriggerType != "github" {
+	p1, ok := ParseRunTitle("fix-issue · myorg/my-app #42 (webhook)")
+	if !ok || p1.AutomationID != "fix-issue" || p1.Repo != "myorg/my-app" || p1.ItemNumber != 42 || p1.TriggerType != "webhook" {
 		t.Fatalf("unexpected ParseRunTitle #1: %+v ok=%v", p1, ok)
 	}
 

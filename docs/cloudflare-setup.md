@@ -1,6 +1,6 @@
 # Cloudflare Ingress Setup
 
-Deploy `cloudflare-ingress/`—a single Cloudflare Worker + SQLite `IngressGuardDO` Durable Object + 1-minute UTC Cron Trigger—using the official `cf` CLI (`cloudflare.config.ts`). The Worker holds **zero** vault tokens, coding CLI credentials, or target repository contents.
+Deploy `cloudflare-ingress/`—a single Cloudflare Worker + SQLite `IngressGuardDO` Durable Object + 1-minute UTC Cron Trigger—using the official `cf` CLI (`cloudflare.config.ts`). The Worker routes webhooks declared in `triggers/*.yaml` at `POST /webhooks/<source>` and holds **zero** vault tokens, coding CLI credentials, or target repository contents.
 
 ## Prerequisites
 
@@ -62,13 +62,13 @@ npx cf workers secrets update GITHUB_WEBHOOK_SECRET \
   --text "<new-webhook-secret>"
 ```
 
-## 3. Wire the GitHub App Webhook & Optional WAF
+## 3. Configure Webhook Secrets & Routes (`POST /webhooks/<name>`)
 
-1. In your Target-Repo GitHub App settings:
-   - **Webhook URL:** `https://<your-worker-route>/webhooks/github`
-   - **Webhook secret:** `GITHUB_WEBHOOK_SECRET` provisioned above
-   - **Subscribe to events:** `Issues`, `Issue comment`, `Pull request review`, `Push`
-2. *(Recommended)* Route the Worker behind a custom domain (`hooks.<yourdomain>`) and add a Cloudflare WAF custom rule restricting `POST /webhooks/github` to GitHub's published webhook IP ranges plus rate limiting.
+Every webhook entry under `triggers/<name>.yaml` (`type: webhook`) exposes `POST https://<your-worker-route>/webhooks/<name>` authenticated via the Cloudflare secret named in `auth.secretBinding`.
+
+- **For `triggers/github.yaml` (`provider: github`):** Set **Webhook URL** to `https://<your-worker-route>/webhooks/github`, **Webhook secret** to `GITHUB_WEBHOOK_SECRET`, and subscribe to `Issues`, `Issue comment`, `Pull request review`, `Push`.
+- **For external tools (`triggers/sentry.yaml`, `triggers/deploy.yaml`, etc.):** Add the secret named in `auth.secretBinding` via `npx cf workers secrets update <BINDING> --worker open-software-factory-ingress --type secret_text --text "<secret>"` and point your external service at `https://<your-worker-route>/webhooks/<name>`.
+- *(Recommended)* Route webhooks on a dedicated domain (`hooks.<yourdomain>`) behind a Cloudflare WAF rule.
 
 ## 4. Automate Deploys on Signed Pushes to `main`
 
@@ -76,11 +76,11 @@ In your private `myorg/my-factory` repository:
 
 1. Create a GitHub Environment named `cloudflare-ingress` (optionally add **Required reviewers**).
 2. Add Environment secret `CLOUDFLARE_API_TOKEN` (with **Edit Cloudflare Workers** permission) and Environment variable `CLOUDFLARE_ACCOUNT_ID`.
-3. Every push to `main` modifying `factory.yaml`, `runtimes/*.yaml`, `automations/*.md`, or `cloudflare-ingress/**` runs `.github/workflows/deploy-ingress.yml`, compiling `manifest.json` and running `npx cf deploy`.
+3. Every push to `main` modifying `factory.yaml`, `secrets/*.yaml`, `triggers/*.yaml`, `runtimes/*.yaml`, `automations/*.md`, or `cloudflare-ingress/**` runs `.github/workflows/deploy-ingress.yml`, compiling `manifest.json` and running `npx cf deploy`.
 
 ## 5. Optional: Enable the Read-Only Operations Dashboard (Cloudflare Access)
 
-The Worker can serve a strictly read-only operations overview (`GET /` and `GET /api/overview`) showing all automations, upcoming 24-hour UTC cron runs, recent GitHub Actions dispatches (including runs waiting for approval), and `IngressGuardDO` telemetry. It reuses your existing `Actions: read/write` token on `CONTROL_REPO` and exposes zero write controls.
+The Worker can serve a strictly read-only operations overview (`GET /` and `GET /api/overview`) showing all automations, upcoming 24-hour UTC cron runs, recent GitHub Actions dispatches (including runs waiting for approval), and filterable **Webhook & Cron Logs** (`All`, `Webhooks`, `Cron`, `Rejected`) backed by `IngressGuardDO` telemetry. It reuses your existing `Actions: read/write` token on `CONTROL_REPO` and exposes zero write controls.
 
 1. Route two custom domains to the Worker so webhooks and the dashboard stay isolated:
    - `hooks.<yourdomain>` → GitHub App webhook endpoint (`POST /webhooks/github`)
@@ -115,6 +115,7 @@ Expected response:
   "ok": true,
   "schemaVersion": "osfs/0.1",
   "factoryName": "my-factory",
+  "webhooks": 1,
   "routes": 1,
   "cronJobs": 0
 }

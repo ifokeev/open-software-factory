@@ -619,7 +619,7 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
             <button class="chip active" data-filter="all" type="button" aria-pressed="true"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>All</span></button>
             <button class="chip" data-filter="enabled" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Enabled</span></button>
             <button class="chip" data-filter="cron" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Cron</span></button>
-            <button class="chip" data-filter="github" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>GitHub</span></button>
+            <button class="chip" data-filter="webhook" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Webhook</span></button>
             <button class="chip" data-filter="manual" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Manual</span></button>
             <button class="chip" data-filter="disabled" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Disabled</span></button>
           </div>
@@ -672,11 +672,19 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
 
       <div class="card">
         <div class="card-header">
-          <h2 class="card-title">Ingress Guard Activity</h2>
+          <h2 class="card-title">Webhook & Cron Logs</h2>
           <span class="card-note" id="ingress-note"></span>
         </div>
+        <div class="toolbar" style="margin-bottom:var(--space-2);">
+          <div class="chips" id="log-filter-chips" role="group" aria-label="Filter webhook and cron logs">
+            <button class="chip active" data-log-filter="all" type="button" aria-pressed="true"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>All</span></button>
+            <button class="chip" data-log-filter="webhooks" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Webhooks</span></button>
+            <button class="chip" data-log-filter="cron" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Cron</span></button>
+            <button class="chip" data-log-filter="rejected" type="button" aria-pressed="false"><svg class="chip-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg><span>Rejected</span></button>
+          </div>
+        </div>
         <div id="ingress-list" class="feed-list">
-          <div class="empty">Loading ingress telemetry...</div>
+          <div class="empty">Loading webhook & cron logs...</div>
         </div>
       </div>
     </section>
@@ -686,6 +694,7 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
     (() => {
       let currentData = null;
       let activeFilter = "all";
+      let activeLogFilter = "all";
       let searchTerm = "";
       let autoRefresh = true;
       let timerId = null;
@@ -783,8 +792,15 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
       }
 
       function formatTrigger(t) {
-        if (t.type === "cron") return "cron: " + (t.cron || "");
-        if (t.type === "github") return t.label ? t.event + " (" + t.label + ")" : (t.event || "github");
+        if (t.type === "cron") {
+          return t.name ? "cron:" + t.name + " (" + (t.cron || "") + ")" : "cron: " + (t.cron || "");
+        }
+        if (t.type === "webhook") {
+          const src = t.name || t.source || "webhook";
+          const evt = t.event ? ":" + t.event : "";
+          const lbl = t.label ? " (" + t.label + ")" : "";
+          return "webhook:" + src + evt + lbl;
+        }
         return t.type;
       }
 
@@ -912,31 +928,70 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
         }
       }
 
+      function matchesLogFilter(ev) {
+        if (activeLogFilter === "all") return true;
+        if (activeLogFilter === "cron") return ev.kind === "cron_dispatched";
+        if (activeLogFilter === "webhooks") return ev.kind !== "cron_dispatched";
+        if (activeLogFilter === "rejected") {
+          return ev.kind === "webhook_rejected" || ev.kind === "webhook_rate_limited" || ev.kind === "webhook_ignored" || ev.kind === "webhook_duplicate";
+        }
+        return true;
+      }
+
+      function formatLogTimestamp(ts) {
+        const d = new Date(ts);
+        if (Number.isNaN(d.getTime())) return "-";
+        return d.toISOString().slice(11, 19) + " UTC";
+      }
+
       function renderIngress(data) {
         const list = document.getElementById("ingress-list");
         list.textContent = "";
-        const ing = data.ingress || { totalDispatched: 0, totalDuplicates: 0, totalRateLimited: 0, totalCronDispatched: 0, recentEvents: [] };
+        const ing = data.ingress || {
+          totalDispatched: 0,
+          totalDuplicates: 0,
+          totalRateLimited: 0,
+          totalRejected: 0,
+          totalIgnored: 0,
+          totalCronDispatched: 0,
+          recentEvents: [],
+        };
         document.getElementById("ingress-note").textContent =
-          ing.totalDispatched + " dispatched · " + ing.totalDuplicates + " deduped · " + ing.totalRateLimited + " limited";
+          ing.totalDispatched + " webhook · " + ing.totalCronDispatched + " cron · " +
+          (ing.totalRejected + ing.totalRateLimited) + " blocked";
 
-        const events = ing.recentEvents || [];
+        const events = (ing.recentEvents || []).filter(matchesLogFilter);
         if (events.length === 0) {
-          list.appendChild(el("div", "empty", "No recent webhook or cron dispatches recorded."));
+          list.appendChild(el("div", "empty", "No matching webhook or cron log entries."));
           return;
         }
-        for (const ev of events.slice(0, 15)) {
+        for (const ev of events.slice(0, 25)) {
           const row = el("div", "list-row");
           const left = document.createElement("div");
-          left.appendChild(el("div", "mono", ev.automationId + " · " + ev.repo));
-          left.appendChild(el("div", "muted", ev.detail));
+          const topLine = document.createElement("div");
+          topLine.style.display = "flex";
+          topLine.style.alignItems = "center";
+          topLine.style.gap = "6px";
+          topLine.style.flexWrap = "wrap";
+          const srcLabel = ev.source || (ev.kind === "cron_dispatched" ? "cron" : "webhook");
+          topLine.appendChild(el("span", "pill pill-neutral", srcLabel));
+          const title = ev.automationId && ev.automationId !== "-"
+            ? ev.automationId + (ev.repo && ev.repo !== "-" ? " · " + ev.repo : "")
+            : (ev.repo && ev.repo !== "-" ? ev.repo : srcLabel);
+          topLine.appendChild(el("span", "mono", title));
+          left.appendChild(topLine);
+          const metaText = ev.detail + (ev.deliveryId ? " · id:" + ev.deliveryId.slice(0, 14) : "");
+          left.appendChild(el("div", "muted", metaText));
 
           const right = document.createElement("div");
           right.style.textAlign = "right";
           let cls = "pill pill-neutral";
           if (ev.kind === "webhook_dispatched" || ev.kind === "cron_dispatched") cls = "pill pill-green";
-          else if (ev.kind === "webhook_rate_limited") cls = "pill pill-red";
-          right.appendChild(el("span", cls, ev.kind.replace("webhook_", "").replace("_", " ")));
-          right.appendChild(el("div", "muted", relTime(ev.ts)));
+          else if (ev.kind === "webhook_rate_limited" || ev.kind === "webhook_rejected") cls = "pill pill-red";
+          else if (ev.kind === "webhook_duplicate" || ev.kind === "webhook_ignored") cls = "pill pill-yellow";
+          const pillLabel = ev.kind === "cron_dispatched" ? "cron" : ev.kind.replace("webhook_", "").replace("_", " ");
+          right.appendChild(el("span", cls, pillLabel));
+          right.appendChild(el("div", "muted mono", formatLogTimestamp(ev.ts)));
           row.append(left, right);
           list.appendChild(row);
         }
@@ -994,6 +1049,18 @@ export function renderDashboardHTML(factoryName: string, controlRepo: string, op
           elBtn.setAttribute("aria-pressed", String(isMatch));
         }
         if (currentData) renderAutomations(currentData);
+      });
+
+      document.getElementById("log-filter-chips").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-log-filter]");
+        if (!btn) return;
+        activeLogFilter = btn.getAttribute("data-log-filter") || "all";
+        for (const elBtn of document.querySelectorAll("#log-filter-chips .chip")) {
+          const isMatch = elBtn === btn;
+          elBtn.classList.toggle("active", isMatch);
+          elBtn.setAttribute("aria-pressed", String(isMatch));
+        }
+        if (currentData) renderIngress(currentData);
       });
 
       document.getElementById("search-input").addEventListener("input", (e) => {

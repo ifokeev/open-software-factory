@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { verifyCloudflareAccessJWT } from "./access.js";
-import { PayloadTooLargeError, readBoundedBody, signGitHubWebhook, verifyGitHubSignature } from "./crypto.js";
+import {
+  PayloadTooLargeError,
+  readBoundedBody,
+  signGitHubWebhook,
+  signHmacSha256,
+  verifyGitHubSignature,
+} from "./crypto.js";
 import { matchesCronUTC, upcomingCronRunsUTC, utcMinuteKey } from "./cron.js";
 import { IngressGuardStore, type SqlExecutor } from "./guard-do.js";
 import { createWorker } from "./index.js";
@@ -15,12 +21,21 @@ class InMemoryGuardSQL implements SqlExecutor {
   deliveries = new Map<string, number>();
   rateHits: number[] = [];
   cronFires = new Map<string, number>();
-  recentEvents: Array<{ id: number; ts: number; kind: string; automation_id: string; repo: string; detail: string }> = [];
+  recentEvents: Array<{
+    id: number;
+    ts: number;
+    kind: string;
+    source: string;
+    delivery_id: string;
+    automation_id: string;
+    repo: string;
+    detail: string;
+  }> = [];
   nextEventID = 1;
 
   exec(query: string, ...bindings: unknown[]) {
     const q = query.trim().replace(/\s+/g, " ");
-    if (q.startsWith("CREATE TABLE")) {
+    if (q.startsWith("CREATE TABLE") || q.startsWith("ALTER TABLE")) {
       return { toArray: () => [] };
     }
     if (q.startsWith("DELETE FROM deliveries")) {
@@ -75,9 +90,11 @@ class InMemoryGuardSQL implements SqlExecutor {
         id: this.nextEventID++,
         ts: Number(bindings[0]),
         kind: String(bindings[1]),
-        automation_id: String(bindings[2]),
-        repo: String(bindings[3]),
-        detail: String(bindings[4]),
+        source: String(bindings[2] ?? ""),
+        delivery_id: String(bindings[3] ?? ""),
+        automation_id: String(bindings[4]),
+        repo: String(bindings[5]),
+        detail: String(bindings[6]),
       });
       return { toArray: () => [] };
     }
@@ -95,7 +112,7 @@ class InMemoryGuardSQL implements SqlExecutor {
         toArray: () => Array.from(counts.entries()).map(([kind, cnt]) => ({ kind, cnt })),
       };
     }
-    if (q.startsWith("SELECT id, ts, kind, automation_id, repo, detail FROM recent_events")) {
+    if (q.startsWith("SELECT id, ts, kind, source, delivery_id, automation_id, repo, detail FROM recent_events")) {
       const limit = Number(bindings[0]);
       return {
         toArray: () => [...this.recentEvents].sort((a, b) => b.id - a.id).slice(0, limit),
@@ -138,10 +155,12 @@ function makeGuardNamespace() {
           automationId: string,
           repo: string,
           detail: string,
+          source = "",
+          deliveryId = "",
         ): Promise<void> {
-          store.recordEvent(nowMs, kind, automationId, repo, detail);
+          store.recordEvent(nowMs, kind, automationId, repo, detail, source, deliveryId);
         },
-        async getStats(limit = 25): Promise<IngressStats> {
+        async getStats(limit = 50): Promise<IngressStats> {
           return store.getStats(limit);
         },
       };
@@ -153,11 +172,45 @@ const sampleManifest: Manifest = {
   schemaVersion: "osfs/0.1",
   factoryName: "test-factory",
   allowedActorIds: [2017148],
+  webhooks: [
+    {
+      id: "github",
+      provider: "github",
+      auth: {
+        type: "hmac-sha256",
+        secretBinding: "GITHUB_WEBHOOK_SECRET",
+      },
+    },
+    {
+      id: "sentry",
+      provider: "generic",
+      auth: {
+        type: "hmac-sha256",
+        secretBinding: "WEBHOOK_SECRET_SENTRY",
+        signatureHeader: "Sentry-Hook-Signature",
+      },
+      eventField: "action",
+      externalIdField: "data.issue.id",
+    },
+    {
+      id: "deploy",
+      provider: "generic",
+      auth: {
+        type: "bearer",
+        secretBinding: "WEBHOOK_TOKEN_DEPLOY",
+      },
+      deliveryIdHeader: "X-Deploy-Delivery",
+      eventField: "event",
+      externalIdField: "releaseId",
+    },
+  ],
   routes: [
     {
       automationId: "fix-issue",
       project: "my-app",
       repo: "myorg/my-app",
+      source: "github",
+      provider: "github",
       event: "issue_labeled",
       label: "autopilot",
       runtime: "local",
@@ -167,7 +220,28 @@ const sampleManifest: Manifest = {
       automationId: "review-follow-up",
       project: "my-app",
       repo: "myorg/my-app",
+      source: "github",
+      provider: "github",
       event: "pr_review_submitted",
+      runtime: "local",
+      concurrency: "queue",
+    },
+    {
+      automationId: "triage-sentry",
+      project: "my-app",
+      repo: "myorg/my-app",
+      source: "sentry",
+      provider: "generic",
+      event: "issue.created",
+      runtime: "local",
+      concurrency: "queue",
+    },
+    {
+      automationId: "rollback-check",
+      project: "my-app",
+      repo: "myorg/my-app",
+      source: "deploy",
+      provider: "generic",
       runtime: "local",
       concurrency: "queue",
     },
@@ -336,9 +410,11 @@ describe("Worker fetch & scheduled handlers", () => {
     expect(dispatches[0].body.inputs).toEqual({
       automationId: "fix-issue",
       repo: "myorg/my-app",
-      triggerType: "github",
+      triggerType: "webhook",
+      webhookSource: "github",
       event: "issue_labeled",
       label: "autopilot",
+      externalId: "",
       actorId: "2017148",
       itemNumber: "42",
       deliveryId: "del-1",
@@ -408,12 +484,137 @@ describe("Worker fetch & scheduled handlers", () => {
       automationId: "nightly-deps",
       repo: "myorg/my-app",
       triggerType: "cron",
+      webhookSource: "",
       event: "",
       label: "",
+      externalId: "",
       actorId: "2017148",
       itemNumber: "0",
       deliveryId: "cron:nightly-deps:2026-12-14T03:15Z",
     });
+  });
+
+  it("handles generic HMAC-SHA256 & Bearer Cloudflare webhooks, bounded externalId, and full ingress logs", async () => {
+    const dispatches: Array<Record<string, unknown>> = [];
+    const guardNS = makeGuardNamespace();
+    let now = 1_750_000_000_000;
+
+    const worker = createWorker({
+      manifest: sampleManifest,
+      now: () => now,
+      fetchImpl: async (_input, init) => {
+        dispatches.push(JSON.parse(String(init?.body ?? "{}")));
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    const env: Env = {
+      INGRESS_GUARD: guardNS,
+      GITHUB_WEBHOOK_SECRET: "gh_sec",
+      WEBHOOK_SECRET_SENTRY: "sentry_sec",
+      WEBHOOK_TOKEN_DEPLOY: "deploy_tok",
+      GITHUB_DISPATCH_TOKEN: "ghp_tok",
+      CONTROL_REPO: "myorg/my-factory",
+    };
+    const callFetch = (req: Request) =>
+      worker.fetch!(req as unknown as Parameters<NonNullable<typeof worker.fetch>>[0], env, {} as ExecutionContext);
+
+    // 1. Unknown webhook source returns 404 and logs webhook_rejected.
+    expect(
+      (await callFetch(new Request("https://hooks.example.com/webhooks/unknown", { method: "POST", body: "{}" }))).status,
+    ).toBe(404);
+
+    // 2. Generic HMAC webhook rejects bad signature.
+    const sentryBody = new TextEncoder().encode(
+      JSON.stringify({
+        action: "issue.created",
+        data: { issue: { id: "SENTRY-99", description: "UNTRUSTED_STACKTRACE_DO_NOT_FORWARD" } },
+      }),
+    );
+    expect(
+      (
+        await callFetch(
+          new Request("https://hooks.example.com/webhooks/sentry", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Sentry-Hook-Signature": "deadbeef" },
+            body: sentryBody,
+          }),
+        )
+      ).status,
+    ).toBe(401);
+
+    // 3. Valid HMAC webhook extracts event + externalId and omits body prose.
+    const sentrySig = await signHmacSha256("sentry_sec", sentryBody);
+    const sentryResp = await callFetch(
+      new Request("https://hooks.example.com/webhooks/sentry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Sentry-Hook-Signature": sentrySig },
+        body: sentryBody,
+      }),
+    );
+    expect(sentryResp.status).toBe(202);
+    expect(dispatches).toHaveLength(1);
+    expect(JSON.stringify(dispatches[0])).not.toContain("UNTRUSTED_STACKTRACE_DO_NOT_FORWARD");
+    expect(dispatches[0].inputs).toMatchObject({
+      automationId: "triage-sentry",
+      repo: "myorg/my-app",
+      triggerType: "webhook",
+      webhookSource: "sentry",
+      event: "issue.created",
+      externalId: "SENTRY-99",
+    });
+
+    // 4. Replaying exact same body without deliveryId header is deduplicated via SHA-256 hash.
+    const dupResp = await callFetch(
+      new Request("https://hooks.example.com/webhooks/sentry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Sentry-Hook-Signature": sentrySig },
+        body: sentryBody,
+      }),
+    );
+    expect(dupResp.status).toBe(200);
+    expect(await dupResp.json()).toEqual({ status: "ignored", reason: "duplicate" });
+
+    // 5. Generic Bearer webhook dispatches cleanly and rejects bad externalId characters.
+    const deployResp = await callFetch(
+      new Request("https://hooks.example.com/webhooks/deploy", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer deploy_tok",
+          "X-Deploy-Delivery": "dep-1",
+        },
+        body: JSON.stringify({ event: "deploy.failed", releaseId: "rel-2026.12" }),
+      }),
+    );
+    expect(deployResp.status).toBe(202);
+    expect(dispatches[1].inputs).toMatchObject({
+      automationId: "rollback-check",
+      webhookSource: "deploy",
+      externalId: "rel-2026.12",
+      deliveryId: "dep-1",
+    });
+
+    const unsafeExtResp = await callFetch(
+      new Request("https://hooks.example.com/webhooks/deploy", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer deploy_tok",
+          "X-Deploy-Delivery": "dep-bad",
+        },
+        body: JSON.stringify({ event: "deploy.failed", releaseId: "bad id\nwith spaces" }),
+      }),
+    );
+    expect(unsafeExtResp.status).toBe(400);
+
+    // 6. Stats ring buffer captured dispatched, duplicates, and rejected entries with source & deliveryId.
+    const stats = await guardNS.getByName("stats:global").getStats(50);
+    expect(stats.totalDispatched).toBe(2);
+    expect(stats.totalDuplicates).toBe(1);
+    expect(stats.totalRejected).toBe(3);
+    expect(stats.recentEvents.some((e) => e.source === "sentry" && e.kind === "webhook_dispatched")).toBe(true);
+    expect(stats.recentEvents.some((e) => e.source === "deploy" && e.deliveryId === "dep-1")).toBe(true);
   });
 });
 
@@ -541,7 +742,15 @@ describe("Read-only Dashboard & Cloudflare Access Auth", () => {
 
     const fixedNow = new Date("2026-12-14T02:00:00Z").getTime();
     const guardNS = makeGuardNamespace();
-    await guardNS.getByName("stats:global").recordEvent(fixedNow - 60_000, "webhook_dispatched", "fix-issue", "myorg/my-app", "issue_labeled #42");
+    await guardNS.getByName("stats:global").recordEvent(
+      fixedNow - 60_000,
+      "webhook_dispatched",
+      "fix-issue",
+      "myorg/my-app",
+      "issue_labeled #42",
+      "github",
+      "del-42",
+    );
 
     let failGitHub = false;
     const worker = createWorker({
@@ -558,7 +767,7 @@ describe("Read-only Dashboard & Cloudflare Access Auth", () => {
             concurrency: "queue",
             timeout: "30m",
             approvalEnvironment: "prod-gate",
-            triggers: [{ type: "github", event: "issue_labeled", label: "autopilot" }],
+            triggers: [{ type: "webhook", name: "github", source: "github", event: "issue_labeled", label: "autopilot" }],
           },
           {
             id: "nightly-deps",
@@ -569,7 +778,7 @@ describe("Read-only Dashboard & Cloudflare Access Auth", () => {
             harness: "codex",
             concurrency: "ignore",
             timeout: "30m",
-            triggers: [{ type: "cron", cron: "15 3 * * *" }],
+            triggers: [{ type: "cron", name: "nightly-315", cron: "15 3 * * *" }],
           },
         ],
       },
@@ -591,7 +800,7 @@ describe("Read-only Dashboard & Cloudflare Access Auth", () => {
               {
                 id: 901,
                 run_number: 12,
-                display_title: "fix-issue · myorg/my-app #42 (github)",
+                display_title: "fix-issue · myorg/my-app #42 (webhook)",
                 status: "waiting",
                 conclusion: null,
                 created_at: "2026-12-14T01:55:00Z",
@@ -644,6 +853,8 @@ describe("Read-only Dashboard & Cloudflare Access Auth", () => {
     const html = await htmlResp.text();
     expect(html).toContain("test-factory");
     expect(html).toContain("ifokeev@example.com");
+    expect(html).toContain("Webhook & Cron Logs");
+    expect(html).toContain('data-log-filter="rejected"');
 
     const apiResp = await callFetch(
       new Request("https://hooks.example.com/api/overview", { headers: { "Cf-Access-Jwt-Assertion": token } }),

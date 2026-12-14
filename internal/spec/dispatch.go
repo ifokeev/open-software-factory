@@ -3,17 +3,22 @@ package spec
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
+
+var externalIDPattern = regexp.MustCompile(`^[a-zA-Z0-9._:/-]{1,128}$`)
 
 // DispatchRequest describes incoming workflow_dispatch inputs to validate and plan.
 type DispatchRequest struct {
 	AutomationID    string
 	Repo            string
-	TriggerType     string // manual | github | cron
+	TriggerType     string // manual | webhook | cron
+	WebhookSource   string
 	Event           string
 	Label           string
+	ExternalID      string
 	ActorID         int64
 	ItemNumber      int
 	RuntimeOverride string
@@ -28,6 +33,9 @@ type DispatchPlan struct {
 	RunnerLabels     []string `json:"runnerLabels"`
 	RunnerLabelsJSON string   `json:"runnerLabelsJson"`
 	Harness          string   `json:"harness"`
+	WebhookSource    string   `json:"webhookSource,omitempty"`
+	WebhookProvider  string   `json:"webhookProvider,omitempty"`
+	ExternalID       string   `json:"externalId,omitempty"`
 	Concurrency      string   `json:"concurrency"`
 	ConcurrencyGroup string   `json:"concurrencyGroup"`
 	CancelInProgress bool     `json:"cancelInProgress"`
@@ -43,6 +51,9 @@ func ResolveDispatch(tree *FactoryTree, req DispatchRequest) (*DispatchPlan, err
 	}
 	if strings.TrimSpace(req.AutomationID) == "" {
 		return nil, fmt.Errorf("automationId is required")
+	}
+	if req.ExternalID != "" && !externalIDPattern.MatchString(req.ExternalID) {
+		return nil, fmt.Errorf("externalId %q contains disallowed characters (expected ^[a-zA-Z0-9._:/-]{1,128}$)", req.ExternalID)
 	}
 	auto, ok := tree.Automations[req.AutomationID]
 	if !ok {
@@ -66,29 +77,58 @@ func ResolveDispatch(tree *FactoryTree, req DispatchRequest) (*DispatchPlan, err
 	}
 
 	var effectiveActorID int64
+	var webhookProvider string
 	switch triggerType {
 	case "manual":
-		if !hasTriggerKind(auto, "manual", "", "") {
+		if !hasManualTrigger(auto) {
 			return nil, fmt.Errorf("automation %q does not allow manual triggers", req.AutomationID)
 		}
 		if req.ActorID <= 0 || !slices.Contains(tree.Factory.GitHub.AllowedActorIds, req.ActorID) {
 			return nil, fmt.Errorf("actorId %d is not in github.allowedActorIds", req.ActorID)
 		}
 		effectiveActorID = req.ActorID
-	case "github":
-		if req.Event == "" {
-			return nil, fmt.Errorf("event is required when triggerType is github")
+	case "webhook":
+		if strings.TrimSpace(req.WebhookSource) == "" {
+			return nil, fmt.Errorf("webhookSource is required when triggerType is webhook")
 		}
-		if !hasTriggerKind(auto, "github", req.Event, req.Label) {
-			return nil, fmt.Errorf("automation %q does not allow github event %q (label=%q)", req.AutomationID, req.Event, req.Label)
+		td, ok := tree.Triggers[req.WebhookSource]
+		if !ok || td.Type != "webhook" {
+			return nil, fmt.Errorf("unknown webhook trigger %q (expected triggers/%s.yaml with type: webhook)", req.WebhookSource, req.WebhookSource)
 		}
-		if req.ActorID <= 0 || !slices.Contains(tree.Factory.GitHub.AllowedActorIds, req.ActorID) {
-			return nil, fmt.Errorf("actorId %d is not in github.allowedActorIds", req.ActorID)
+		if !td.IsEnabled() {
+			return nil, fmt.Errorf("webhook trigger %q is disabled", req.WebhookSource)
 		}
-		effectiveActorID = req.ActorID
+		if !hasWebhookTrigger(auto, req.WebhookSource, td.Provider, req.Event, req.Label) {
+			return nil, fmt.Errorf("automation %q does not allow webhook trigger %q (event=%q, label=%q)", req.AutomationID, req.WebhookSource, req.Event, req.Label)
+		}
+		webhookProvider = td.Provider
+		switch td.Provider {
+		case "github":
+			if req.Event == "" {
+				return nil, fmt.Errorf("event is required for github webhook trigger %q", req.WebhookSource)
+			}
+			if req.ActorID <= 0 || !slices.Contains(tree.Factory.GitHub.AllowedActorIds, req.ActorID) {
+				return nil, fmt.Errorf("actorId %d is not in github.allowedActorIds", req.ActorID)
+			}
+			effectiveActorID = req.ActorID
+		case "generic":
+			if auto.ApprovalEnvironment == "" && !auto.TrustCloudflareHMAC {
+				return nil, fmt.Errorf("automation %q uses generic webhook trigger %q without approvalEnvironment or trustCloudflareHmac", req.AutomationID, req.WebhookSource)
+			}
+			if req.ActorID > 0 {
+				if !slices.Contains(tree.Factory.GitHub.AllowedActorIds, req.ActorID) {
+					return nil, fmt.Errorf("actorId %d is not in github.allowedActorIds", req.ActorID)
+				}
+				effectiveActorID = req.ActorID
+			} else {
+				effectiveActorID = tree.Factory.GitHub.AllowedActorIds[0]
+			}
+		default:
+			return nil, fmt.Errorf("unsupported webhook provider %q", td.Provider)
+		}
 	case "cron":
-		if !hasTriggerKind(auto, "cron", "", "") {
-			return nil, fmt.Errorf("automation %q does not allow cron triggers", req.AutomationID)
+		if !hasEnabledCronTrigger(tree, auto) {
+			return nil, fmt.Errorf("automation %q does not have an enabled cron trigger", req.AutomationID)
 		}
 		if req.ActorID > 0 {
 			if !slices.Contains(tree.Factory.GitHub.AllowedActorIds, req.ActorID) {
@@ -99,7 +139,7 @@ func ResolveDispatch(tree *FactoryTree, req DispatchRequest) (*DispatchPlan, err
 			effectiveActorID = tree.Factory.GitHub.AllowedActorIds[0]
 		}
 	default:
-		return nil, fmt.Errorf("unsupported triggerType %q (expected manual, github, or cron)", triggerType)
+		return nil, fmt.Errorf("unsupported triggerType %q (expected manual, webhook, or cron)", triggerType)
 	}
 
 	rtName := auto.Runtime
@@ -135,6 +175,11 @@ func ResolveDispatch(tree *FactoryTree, req DispatchRequest) (*DispatchPlan, err
 		return nil, err
 	}
 
+	concurrencyKey := fmt.Sprintf("osf-%s-%s-%d", proj.Repo, req.AutomationID, req.ItemNumber)
+	if req.ItemNumber == 0 && req.ExternalID != "" {
+		concurrencyKey = fmt.Sprintf("osf-%s-%s-%s", proj.Repo, req.AutomationID, req.ExternalID)
+	}
+
 	return &DispatchPlan{
 		AutomationID:     req.AutomationID,
 		Project:          auto.Project,
@@ -143,8 +188,11 @@ func ResolveDispatch(tree *FactoryTree, req DispatchRequest) (*DispatchPlan, err
 		RunnerLabels:     rt.RunnerLabels,
 		RunnerLabelsJSON: string(labelsJSON),
 		Harness:          harnessName,
+		WebhookSource:    req.WebhookSource,
+		WebhookProvider:  webhookProvider,
+		ExternalID:       req.ExternalID,
 		Concurrency:      auto.Concurrency,
-		ConcurrencyGroup: fmt.Sprintf("osf-%s-%s-%d", proj.Repo, req.AutomationID, req.ItemNumber),
+		ConcurrencyGroup: concurrencyKey,
 		CancelInProgress: auto.Concurrency == "cancel",
 		ApprovalEnv:      auto.ApprovalEnvironment,
 		EffectiveActorID: effectiveActorID,
@@ -152,18 +200,48 @@ func ResolveDispatch(tree *FactoryTree, req DispatchRequest) (*DispatchPlan, err
 	}, nil
 }
 
-func hasTriggerKind(auto Automation, kind, event, label string) bool {
+func hasManualTrigger(auto Automation) bool {
 	for _, t := range auto.Triggers {
-		if t.Type != kind {
+		if t.Name == "manual" || t.Type == "manual" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasEnabledCronTrigger(tree *FactoryTree, auto Automation) bool {
+	for _, t := range auto.Triggers {
+		if t.Name == "manual" {
 			continue
 		}
-		if kind == "github" {
+		if td, ok := tree.Triggers[t.Name]; ok && td.Type == "cron" && td.IsEnabled() {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWebhookTrigger(auto Automation, source, provider, event, label string) bool {
+	for _, t := range auto.Triggers {
+		trigSource := t.Name
+		if trigSource == "" {
+			trigSource = t.Source
+		}
+		if (t.Type != "" && t.Type != "webhook") || trigSource != source {
+			continue
+		}
+		if provider == "github" {
 			if t.Event != event {
 				continue
 			}
 			if t.Label != "" && label != "" && t.Label != label {
 				continue
 			}
+			return true
+		}
+		// Generic webhooks: if trigger specifies event, require exact match; if empty, allow any event.
+		if t.Event != "" && t.Event != event {
+			continue
 		}
 		return true
 	}

@@ -148,10 +148,6 @@ github:
   allowedActorIds: [11111]
   branchPrefix: "factory/"
   draftPrOnly: true
-secretProviders:
-  envp:
-    type: env
-    prefix: "OSF_"
 projects:
   app:
     repo: "org/app"
@@ -160,6 +156,17 @@ defaults:
   harness: codex
   timeout: 15m
   maxConcurrentRuns: 1
+`), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "secrets"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "secrets/envp.yaml"), []byte(`type: env
+prefix: "OSF_"
+`), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "triggers"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "triggers/github.yaml"), []byte(`type: webhook
+provider: github
+auth:
+  type: hmac-sha256
+  secretBinding: GITHUB_WEBHOOK_SECRET
 `), 0o644)
 	_ = os.MkdirAll(filepath.Join(dir, "runtimes"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "runtimes/vm.yaml"), []byte(`location: remote
@@ -181,7 +188,7 @@ enabled: true
 project: app
 concurrency: queue
 triggers:
-  - type: github
+  - name: github
     event: issue_labeled
     label: "autopilot"
 ---
@@ -195,9 +202,9 @@ Fix issue safely.
 
 	// Forged dispatch cases blocked at ResolveDispatch:
 	for _, forged := range []spec.DispatchRequest{
-		{AutomationID: "nonexistent", Repo: "org/app", TriggerType: "github", Event: "issue_labeled", Label: "autopilot", ActorID: 11111},
-		{AutomationID: "fix-issue", Repo: "org/other-repo", TriggerType: "github", Event: "issue_labeled", Label: "autopilot", ActorID: 11111},
-		{AutomationID: "fix-issue", Repo: "org/app", TriggerType: "github", Event: "issue_labeled", Label: "autopilot", ActorID: 999999},
+		{AutomationID: "nonexistent", Repo: "org/app", TriggerType: "webhook", WebhookSource: "github", Event: "issue_labeled", Label: "autopilot", ActorID: 11111},
+		{AutomationID: "fix-issue", Repo: "org/other-repo", TriggerType: "webhook", WebhookSource: "github", Event: "issue_labeled", Label: "autopilot", ActorID: 11111},
+		{AutomationID: "fix-issue", Repo: "org/app", TriggerType: "webhook", WebhookSource: "github", Event: "issue_labeled", Label: "autopilot", ActorID: 999999},
 		{AutomationID: "fix-issue", Repo: "org/app", TriggerType: "cron", ActorID: 11111},
 	} {
 		if _, err := spec.ResolveDispatch(tree, forged); err == nil {
@@ -224,7 +231,9 @@ Fix issue safely.
 
 	client := &githubapp.Client{BaseURL: srv.URL}
 	if _, err := client.VerifyEvent(context.Background(), "tok", githubapp.EventVerifyRequest{
-		TriggerType:     "github",
+		TriggerType:     "webhook",
+		WebhookSource:   "github",
+		WebhookProvider: "github",
 		Automation:      tree.Automations["fix-issue"],
 		Repo:            "org/app",
 		Event:           "issue_labeled",

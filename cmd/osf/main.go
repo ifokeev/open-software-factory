@@ -62,7 +62,7 @@ func printUsage() {
 
 Usage:
   osf init [dir] [--force]                 Scaffold a new starter factory repository
-  osf validate [dir]                       Validate factory.yaml, runtimes, automations, and skills
+  osf validate [dir]                       Validate factory.yaml, secrets, triggers, runtimes, automations, and skills
   osf compile [dir] [--out manifest.json]  Compile deterministic routes & UTC crons for Cloudflare
   osf status [dir] [flags]                 Show automations, 24h UTC schedule, recent runs, and optional runtime health
   osf resolve-dispatch [flags]             Validate workflow_dispatch inputs and output execution plan
@@ -131,9 +131,11 @@ func cmdValidate(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Valid %s factory %q: %d projects, %d runtimes, %d automations, %d global skills\n",
+	fmt.Printf("Valid %s factory %q: %d secret providers, %d triggers, %d projects, %d runtimes, %d automations, %d global skills\n",
 		tree.Factory.SchemaVersion,
 		tree.Factory.Name,
+		len(tree.Factory.SecretProviders),
+		len(tree.Triggers),
 		len(tree.Factory.Projects),
 		len(tree.Runtimes),
 		len(tree.Automations),
@@ -185,9 +187,11 @@ func cmdResolveDispatch(args []string) error {
 	factoryDir := fs.String("factory-dir", ".", "Path to factory repository root")
 	automationID := fs.String("automation", "", "Automation ID (from automations/<id>.md)")
 	repo := fs.String("repo", "", "Target repository (owner/name)")
-	triggerType := fs.String("trigger-type", "manual", "Trigger type: manual | github | cron")
-	event := fs.String("event", "", "GitHub event name when trigger-type=github")
-	label := fs.String("label", "", "Optional label name when trigger-type=github")
+	triggerType := fs.String("trigger-type", "manual", "Trigger type: manual | webhook | cron")
+	webhookSource := fs.String("webhook-source", "", "Webhook trigger name when trigger-type=webhook")
+	event := fs.String("event", "", "Webhook event name when trigger-type=webhook")
+	label := fs.String("label", "", "Optional label name when trigger-type=webhook (github provider)")
+	externalID := fs.String("external-id", "", "Optional bounded external reference ID when trigger-type=webhook")
 	actorID := fs.Int64("actor-id", 0, "Numeric GitHub actor ID")
 	itemNumber := fs.Int("item-number", 0, "Optional GitHub issue or PR number")
 	runtimeOverride := fs.String("runtime", "", "Optional runtime override")
@@ -195,8 +199,8 @@ func cmdResolveDispatch(args []string) error {
 
 	valued := map[string]bool{
 		"factory-dir": true, "automation": true, "repo": true,
-		"trigger-type": true, "event": true, "label": true,
-		"actor-id": true, "item-number": true, "runtime": true,
+		"trigger-type": true, "webhook-source": true, "event": true, "label": true,
+		"external-id": true, "actor-id": true, "item-number": true, "runtime": true,
 		"github-output": true,
 	}
 	if err := fs.Parse(normalizeArgs(args, valued)); err != nil {
@@ -212,8 +216,10 @@ func cmdResolveDispatch(args []string) error {
 		AutomationID:    *automationID,
 		Repo:            *repo,
 		TriggerType:     *triggerType,
+		WebhookSource:   *webhookSource,
 		Event:           *event,
 		Label:           *label,
+		ExternalID:      *externalID,
 		ActorID:         *actorID,
 		ItemNumber:      *itemNumber,
 		RuntimeOverride: *runtimeOverride,

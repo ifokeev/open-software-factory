@@ -2,11 +2,23 @@
   "schemaVersion": "osfs/0.1",
   "factoryName": "my-factory",
   "allowedActorIds": [12345],
+  "webhooks": [
+    {
+      "id": "github",
+      "provider": "github",
+      "auth": {
+        "type": "hmac-sha256",
+        "secretBinding": "GITHUB_WEBHOOK_SECRET"
+      }
+    }
+  ],
   "routes": [
     {
       "automationId": "fix-issue",
       "project": "my-app",
       "repo": "myorg/my-app",
+      "source": "github",
+      "provider": "github",
       "event": "issue_labeled",
       "label": "autopilot",
       "runtime": "local",
@@ -26,12 +38,15 @@
       "timeout": "30m",
       "triggers": [
         {
-          "type": "github",
+          "type": "webhook",
+          "name": "github",
+          "source": "github",
           "event": "issue_labeled",
           "label": "autopilot"
         },
         {
-          "type": "manual"
+          "type": "manual",
+          "name": "manual"
         }
       ]
     }

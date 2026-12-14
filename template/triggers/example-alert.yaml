@@ -1,0 +1,13 @@
+type: webhook
+provider: generic
+enabled: false
+description: "Example external alert webhook on Cloudflare (/webhooks/example-alert)"
+auth:
+  type: hmac-sha256
+  secretBinding: WEBHOOK_SECRET_EXAMPLE
+  signatureHeader: X-Webhook-Signature
+  signaturePrefix: "sha256="
+deliveryIdHeader: X-Delivery-Id
+eventField: action
+externalIdField: data.id
+rateLimitPerHour: 30

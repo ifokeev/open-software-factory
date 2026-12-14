@@ -82,8 +82,9 @@ func CompileRunnerPolicy(tree *spec.FactoryTree, runtimeName, controlRepo, workd
 	}, nil
 }
 
-// ComputeTreeSHA256 hashes factory.yaml, runtimes/*.yaml, automations/*.md, and skills/*/SKILL.md
-// in deterministic path order so drift between local policy and Git control repo is detectable.
+// ComputeTreeSHA256 hashes factory.yaml, secrets/*.yaml, triggers/*.yaml, runtimes/*.yaml,
+// automations/*.md, and skills/*/SKILL.md in deterministic path order so drift between local
+// policy and Git control repo is detectable.
 func ComputeTreeSHA256(rootDir string) (string, error) {
 	var paths []string
 	candidates := []string{
@@ -95,6 +96,8 @@ func ComputeTreeSHA256(rootDir string) (string, error) {
 		}
 	}
 	for _, glob := range []string{
+		filepath.Join(rootDir, "secrets", "*.yaml"),
+		filepath.Join(rootDir, "triggers", "*.yaml"),
 		filepath.Join(rootDir, "runtimes", "*.yaml"),
 		filepath.Join(rootDir, "automations", "*.md"),
 		filepath.Join(rootDir, "skills", "*", "SKILL.md"),

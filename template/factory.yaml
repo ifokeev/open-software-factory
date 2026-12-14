@@ -8,15 +8,6 @@ github:
   branchPrefix: "factory/"
   draftPrOnly: true
 
-secretProviders:
-  local-env:
-    type: env
-    prefix: "OSF_DEV_"
-  # Example 1Password provider (scoped strictly to one dedicated dev vault):
-  # op-app:
-  #   type: 1password
-  #   vault: "factory-my-app-dev"
-
 projects:
   my-app:
     repo: "myorg/my-app"

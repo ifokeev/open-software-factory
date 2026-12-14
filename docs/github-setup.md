@@ -51,17 +51,20 @@ Instead of storing a long-lived Personal Access Token in GitHub Secrets, create 
 > Run `gh api user --jq .id` to retrieve your numeric `allowedActorIds` value.
 
 ```yaml
+# factory.yaml
 github:
   appId: "123456"
   appPrivateKeyRef: "op-gh-app://app/private-key"
   allowedActorIds: [2017148]
   branchPrefix: "factory/"
   draftPrOnly: true
+```
 
-secretProviders:
-  op-gh-app:
-    type: 1password
-    vault: "factory-github-app"
+And define `op-gh-app` in `secrets/op-gh-app.yaml`:
+
+```yaml
+type: 1password
+vault: "factory-github-app"
 ```
 
 At execution time, `osf-broker` fetches the `.pem` from `op-gh-app`, mints a **1-hour token scoped to that single repository**, clones into an isolated directory under `workdirRoot`, drops privileges to `osf-agent` without passing the GitHub token to the coding CLI, verifies zero `.github/workflows/**` changes, pushes a `factory/*` branch, and opens a Draft PR.
@@ -75,15 +78,19 @@ On every target repository (`myorg/my-app`), add a branch ruleset on `main`:
 
 ## 4. Configure Optional Human Approval Gates
 
+<p align="center">
+  <img src="./assets/approval-flow.png" alt="Human approval gate: JOB 01 PLAN on ubuntu-latest to JOB 02 APPROVE paused in GitHub Environment to JOB 03 EXECUTE on Isolated Linux VM" width="100%" />
+</p>
+
 1. In `myorg/my-factory`, open **Settings → Environments → New environment** (for example `production-gate`).
-2. Enable **Required reviewers** and add the operators authorized to approve runs.
+2. Enable **Required reviewers** and add the operators authorized to approve runs *(available on GitHub Pro / Team / Enterprise for private repositories; on GitHub Free, review Draft PRs directly instead)*.
 3. Reference the environment in any automation's YAML frontmatter:
 
 ```yaml
 approvalEnvironment: production-gate
 ```
 
-When triggered, `.github/workflows/factory-dispatch.yml` runs the `plan` job, pauses in `approve` until an authorized reviewer clicks **Approve and deploy** in GitHub UI or GitHub Mobile, and only then dispatches `execute` to the self-hosted runner VM.
+When triggered, `.github/workflows/factory-dispatch.yml` runs `plan` on GitHub's `ubuntu-latest` runner, pauses in `approve` (`status: waiting`, also surfaced in your Cloudflare Dashboard and `osf status`) until an authorized reviewer clicks **Approve and deploy** in GitHub UI or GitHub Mobile, and only then starts `execute` on your Linux VM.
 
 ## 5. Commission a Runner VM
 
