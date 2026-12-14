@@ -82,6 +82,14 @@ In your private `myorg/my-factory` repository:
 
 The Worker can serve a strictly read-only operations overview (`GET /` and `GET /api/overview`) showing all automations, upcoming 24-hour UTC cron runs, recent GitHub Actions dispatches (including runs waiting for approval), and filterable **Webhook & Cron Logs** (`All`, `Webhooks`, `Cron`, `Rejected`) backed by `IngressGuardDO` telemetry. It reuses your existing `Actions: read/write` token on `CONTROL_REPO` and exposes zero write controls.
 
+<p align="center">
+  <img src="./assets/cloudflare-split-hosts.png" alt="Cloudflare split-host ingress architecture: 01 PUBLIC WEBHOOKS hooks.<yourdomain> (POST /webhooks/<name>, HMAC-SHA256/Bearer verified, 404 on / and /api/*) and 02 OPERATOR DASHBOARD ops.<yourdomain> (GET / and GET /api/overview, Cloudflare Access Cf-Access-Jwt-Assertion verified, 404 on /webhooks/*) both routed to 03 IngressGuardDO (single Worker, zero vault secrets, deduplicates, 1m UTC cron, SQLite logs, ref-only dispatch, fail-closed by default)" width="100%" />
+</p>
+
+<p align="center">
+  <img src="./assets/dashboard-preview.png" alt="Preview of the Open Software Factory read-only Cloudflare Access dashboard showing automations table with filter chips, upcoming 24h UTC schedule, recent GitHub Actions runs, and filterable Webhook and Cron Logs" width="100%" />
+</p>
+
 1. Route two custom domains to the Worker so webhooks and the dashboard stay isolated:
    - `hooks.<yourdomain>` → GitHub App webhook endpoint (`POST /webhooks/github`)
    - `ops.<yourdomain>` → Dashboard UI (`GET /` and `GET /api/overview`)

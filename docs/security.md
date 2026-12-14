@@ -20,6 +20,10 @@ Open Software Factory assumes the coding CLI harness (and any repository code or
 
 ### 1. Three-User VM Isolation & Host-Immutable Policy
 
+<p align="center">
+  <img src="./assets/vm-isolation.png" alt="Isolated Ubuntu 24.04 VM three-user boundary: 01 BOOTSTRAP ONLY osf-admin to 02 PRIVILEGED BROKER osf-broker to 03 UNTRUSTED SANDBOX osf-agent with zero /etc/osf/env access" width="100%" />
+</p>
+
 Provisioned Linux VMs separate duties across three non-root OS accounts:
 
 - `osf-admin`: Operator bootstrap account with `sudo` used only during `osf runtime bootstrap`, `status`, and `revoke`.

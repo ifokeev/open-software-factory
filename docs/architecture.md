@@ -78,12 +78,17 @@ Instead of maintaining a long-running backend API, database, and web dashboard:
 
 ## Global vs. Repo-Local Skills
 
+<p align="center">
+  <img src="./assets/skills-precedence.png" alt="Three-tier skills precedence: 01 FACTORY GLOBAL my-factory/skills/ (pr-hygiene, conventional-commits, staged read-only 0444/0555) and 02 REPO OVERRIDE target-repo/.agents/ (.agents, .codex, .claude wins on slug match) staged into 03 VM RUNNER SESSION osf-agent ephemeral CODEX_HOME; strictly separated from my-factory/.agents/skills/ (configure-factory and AGENTS.md, local assistant only, never copied to target VMs)" width="100%" />
+</p>
+
 Skills follow the `skills/<slug>/SKILL.md` convention defined in `osfs/0.1`:
 
 1. At run start, `osf-broker` inspects the cloned target repository for `.agents/skills/<slug>`, `.codex/skills/<slug>`, and `.claude/skills/<slug>`.
 2. Any global skill from the factory repository's `skills/<slug>` is copied **read-only** (`0444` files, `0555` scripts/directories) into an ephemeral `CODEX_HOME/skills/` directory—**unless** a skill with the same `<slug>` exists locally in the target repository, in which case the repo-local skill takes precedence and the global copy is skipped.
-3. For subscription-backed Codex runs, `auth.json` is symlinked from `--agent-auth-dir` (for example `/home/osf-agent/.codex/auth.json`) into the ephemeral `CODEX_HOME`, keeping login credentials available while discarding per-run conversation history and skills on cleanup.
-4. For Claude Code runs, `CLAUDE_CONFIG_DIR` points to `--agent-auth-dir` with isolated temporary storage and no write-back of global factory skills.
+3. Operator-side authoring skills under `my-factory/.agents/skills/` (such as `configure-factory`) guide your local assistant when editing factory YAML/Markdown specs and are never staged onto target-repo VM runners.
+4. For subscription-backed Codex runs, `auth.json` is symlinked from `--agent-auth-dir` (for example `/home/osf-agent/.codex/auth.json`) into the ephemeral `CODEX_HOME`, keeping login credentials available while discarding per-run conversation history and skills on cleanup.
+5. For Claude Code runs, `CLAUDE_CONFIG_DIR` points to `--agent-auth-dir` with isolated temporary storage and no write-back of global factory skills.
 
 ## Concurrency & Human Approval Gates
 
@@ -109,3 +114,7 @@ Because every automation dispatches through one workflow (`factory-dispatch.yml`
 
 - **`osf status`** summarizes all declared automations, computes the next 24-hour UTC cron schedule locally, queries `factory-dispatch.yml` runs using your existing `gh` credentials, and optionally inspects VM runtime health (`--check-runtimes`).
 - **Cloudflare Read-Only Dashboard** (`GET /` and `GET /api/overview` inside `cloudflare-ingress/`, off by default) gates browser and JSON access behind verified Cloudflare Access JWTs (`Cf-Access-Jwt-Assertion`), displaying automation state, 24h UTC schedule, recent runs, approval waits, and a filterable **Webhook & Cron Logs** feed (`All`, `Webhooks`, `Cron`, `Rejected`) recording dispatched, cron, deduped, rate-limited, ignored, and rejected traffic in `IngressGuardDO` SQLite storage while linking directly to GitHub for approvals and full job logs.
+
+<p align="center">
+  <img src="./assets/dashboard-preview.png" alt="Preview of the Open Software Factory read-only Cloudflare Access dashboard showing automations, 24h UTC schedule, recent workflow runs, and Webhook and Cron Logs" width="100%" />
+</p>

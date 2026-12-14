@@ -2,6 +2,10 @@
 
 *(Optional)* Deploy a dedicated micro-VPS (~€4/month) running Headscale + Caddy automatic TLS + Litestream continuous SQLite backups to Cloudflare R2 as your private WireGuard control server. If you prefer Tailscale Free, leave `mesh.controlUrl: ""` in `factory.yaml` and skip this guide.
 
+<p align="center">
+  <img src="./assets/headscale-mesh.png" alt="Asymmetric Headscale WireGuard mesh: 01 OPERATOR WORKSTATION group:operators (allows SSH :22 and dev ports :3000-9999 outbound to runtimes, denies reverse and peer traffic) to 02 REMOTE WORKER VMS tag:osf-runtime (UFW deny-all inbound, zero public ports), backed by HEADSCALE CONTROL MICRO-VPS (~4 EUR/mo, Cloudflare DNS Only gray cloud, 127.0.0.1 admin socket, Litestream to R2 backup)" width="100%" />
+</p>
+
 ## Prerequisites
 
 - **Terraform or OpenTofu**
