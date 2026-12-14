@@ -15,7 +15,8 @@ Deploy `cloudflare-ingress/`—a single Cloudflare Worker + SQLite `IngressGuard
    - **Repository access:** `Only select repositories` → `myorg/my-factory`
    - **Repository permissions:**
      - **Actions:** `Read and write` (required to trigger `workflow_dispatch`)
-     - **Contents, Pull requests, Issues, Workflows, Administration:** `No access`
+     - **Administration:** `Read-only` *(optional; required only if you enable the read-only dashboard and want live `online`/`busy`/`offline` status for self-hosted runners via `GET /actions/runners`)*
+     - **Contents, Pull requests, Issues, Workflows:** `No access`
 2. Keep this value ready for `GITHUB_DISPATCH_TOKEN` below.
 
 ## 2. Configure, Compile, and Deploy with `cf`
@@ -80,14 +81,19 @@ In your private `myorg/my-factory` repository:
 
 ## 5. Optional: Enable the Read-Only Operations Dashboard (Cloudflare Access)
 
-The Worker can serve a strictly read-only operations overview (`GET /` and `GET /api/overview`) showing all automations, upcoming 24-hour UTC cron runs, recent GitHub Actions dispatches (including runs waiting for approval), and filterable **Webhook & Cron Logs** (`All`, `Webhooks`, `Cron`, `Rejected`) backed by `IngressGuardDO` telemetry. It reuses your existing `Actions: read/write` token on `CONTROL_REPO` and exposes zero write controls.
+The Worker can serve a strictly read-only operations overview (`GET /` and `GET /api/overview`) showing:
+- **Zero-knowledge manifest overview:** `specSha256` fingerprint, project list (`secretCount` only), secret provider types/counts (zero vault names, URIs, or values), global skill slugs, and trigger readiness (**`SECRET BOUND`** vs **`MISSING SECRET`** for webhook Worker bindings).
+- **Live runtime online status:** Matches each runtime's `runnerLabels` against GitHub Actions self-hosted runners (`online`, `busy`, `offline`; gracefully degrades to `unknown` with a non-blocking hint unless `GITHUB_DISPATCH_TOKEN` has `Administration: Read-only` on `CONTROL_REPO`).
+- **Operations feed:** All automations, upcoming 24-hour UTC cron runs, recent GitHub Actions dispatches (including runs waiting for approval), and filterable **Webhook & Cron Logs** (`All`, `Webhooks`, `Cron`, `Rejected`) backed by `IngressGuardDO` telemetry.
+
+It exposes zero write controls and zero secret values.
 
 <p align="center">
   <img src="./assets/cloudflare-split-hosts.png" alt="Cloudflare split-host ingress architecture: 01 PUBLIC WEBHOOKS hooks.<yourdomain> (POST /webhooks/<name>, HMAC-SHA256/Bearer verified, 404 on / and /api/*) and 02 OPERATOR DASHBOARD ops.<yourdomain> (GET / and GET /api/overview, Cloudflare Access Cf-Access-Jwt-Assertion verified, 404 on /webhooks/*) both routed to 03 IngressGuardDO (single Worker, zero vault secrets, deduplicates, 1m UTC cron, SQLite logs, ref-only dispatch, fail-closed by default)" width="100%" />
 </p>
 
 <p align="center">
-  <img src="./assets/dashboard-preview.png" alt="Preview of the Open Software Factory read-only Cloudflare Access dashboard showing automations table with filter chips, upcoming 24h UTC schedule, recent GitHub Actions runs, and filterable Webhook and Cron Logs" width="100%" />
+  <img src="./assets/dashboard-preview.png" alt="Preview of the Open Software Factory read-only Cloudflare Access dashboard showing zero-knowledge manifest strip, live runtime status, trigger secret readiness, automations table, 24h UTC schedule, recent GitHub Actions runs, and Webhook and Cron Logs" width="100%" />
 </p>
 
 1. Route two custom domains to the Worker so webhooks and the dashboard stay isolated:

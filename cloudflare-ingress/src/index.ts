@@ -14,23 +14,27 @@ import {
   dispatchWorkflow,
   extractJsonString,
   fetchRecentWorkflowRuns,
+  fetchRepositoryRunners,
   matchGenericRoutes,
   matchGitHubRoutes,
+  matchRuntimeStatus,
   normalizeGitHubWebhook,
   sanitizeEventToken,
   sanitizeExternalId,
 } from "./github.js";
 import { IngressGuardDO } from "./guard-do.js";
 import type {
-  AutomationOverviewItem,
   Env,
   GitHubWorkflowRunSummary,
   IngressEventKind,
   IngressStats,
   Manifest,
   ManifestAutomation,
+  ManifestInventory,
+  ManifestTriggerDef,
   ManifestWebhook,
   OverviewResponse,
+  TriggerOverviewItem,
 } from "./types.js";
 
 export { IngressGuardDO };
@@ -178,6 +182,50 @@ function deriveAutomationsFromManifest(manifest: Manifest): ManifestAutomation[]
   return Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
 }
 
+function deriveTriggerDefsFromManifest(manifest: Manifest): ManifestTriggerDef[] {
+  if (Array.isArray(manifest.triggers) && manifest.triggers.length > 0) {
+    return manifest.triggers;
+  }
+  const defs: ManifestTriggerDef[] = [];
+  for (const w of manifest.webhooks ?? []) {
+    defs.push({
+      id: w.id,
+      type: "webhook",
+      enabled: true,
+      provider: w.provider,
+      authType: w.auth.type,
+      secretBinding: w.auth.secretBinding,
+      ...(w.rateLimitPerHour ? { rateLimitPerHour: w.rateLimitPerHour } : {}),
+    });
+  }
+  const seenCrons = new Set<string>();
+  for (const c of manifest.cronJobs) {
+    const id = c.triggerName || `cron:${c.automationId}:${c.cron}`;
+    if (seenCrons.has(id)) continue;
+    seenCrons.add(id);
+    defs.push({
+      id,
+      type: "cron",
+      enabled: true,
+      cron: c.cron,
+    });
+  }
+  return defs.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function defaultInventory(manifest: Manifest): ManifestInventory {
+  if (manifest.inventory) {
+    return manifest.inventory;
+  }
+  return {
+    secretProvidersCount: 0,
+    secretProviderTypes: [],
+    projectSecretsCount: 0,
+    globalSkills: [],
+    allowedActorsCount: manifest.allowedActorIds.length,
+  };
+}
+
 export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
   const manifest = deps.manifest ?? (rawManifest as Manifest);
   const fetchImpl = deps.fetchImpl ?? fetch;
@@ -210,7 +258,12 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
 
         if (url.pathname === "/") {
           return new Response(
-            renderDashboardHTML(manifest.factoryName, env.CONTROL_REPO, auth.identity.email),
+            renderDashboardHTML(
+              manifest.factoryName,
+              env.CONTROL_REPO,
+              auth.identity.email,
+              manifest.specSha256 ?? "",
+            ),
             {
               status: 200,
               headers: {
@@ -230,13 +283,16 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
         const nowDate = new Date(nowMs);
         const scheduledNext24h = upcomingCronRunsUTC(manifest.cronJobs, nowDate, 24, 100);
 
-        let recentRuns: GitHubWorkflowRunSummary[] = [];
-        let githubError: string | undefined;
-        try {
-          recentRuns = await fetchRecentWorkflowRuns(env, 30, fetchImpl);
-        } catch (err) {
-          githubError = err instanceof Error ? err.message : String(err);
-        }
+        const [runsOutcome, runnerResult] = await Promise.all([
+          fetchRecentWorkflowRuns(env, 30, fetchImpl)
+            .then((runs) => ({ runs, githubError: undefined as string | undefined }))
+            .catch((err) => ({
+              runs: [] as GitHubWorkflowRunSummary[],
+              githubError: err instanceof Error ? err.message : String(err),
+            })),
+          fetchRepositoryRunners(env, fetchImpl),
+        ]);
+        const { runs: recentRuns, githubError } = runsOutcome;
 
         let ingress: IngressStats = EMPTY_STATS;
         try {
@@ -270,16 +326,71 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
         }
 
         const baseAutomations = deriveAutomationsFromManifest(manifest);
-        const automations: AutomationOverviewItem[] = baseAutomations.map((a) => ({
+        const automations = baseAutomations.map((a) => ({
           ...a,
           nextScheduledAt: nextByAuto.get(a.id),
           lastRun: lastRunByAuto.get(a.id),
         }));
 
+        const runtimes = (manifest.runtimes ?? []).map((rt) => matchRuntimeStatus(rt, runnerResult));
+        const runtimesOnline = runtimes.filter((r) => r.status === "online").length;
+        const runtimesBusy = runtimes.filter((r) => r.status === "busy").length;
+        const runtimesOffline = runtimes.filter((r) => r.status === "offline").length;
+
+        let runnerStatusHint: string | undefined;
+        if (runnerResult.status === "permission_required") {
+          runnerStatusHint =
+            "Grant Administration: Read-only on GITHUB_DISPATCH_TOKEN (control repo only) to display live runner online status.";
+        } else if (runnerResult.status === "unavailable" && runnerResult.error) {
+          runnerStatusHint = runnerResult.error;
+        }
+
+        const trigUsageCount = new Map<string, number>();
+        for (const a of baseAutomations) {
+          const seenForAuto = new Set<string>();
+          for (const t of a.triggers) {
+            const key = t.name || t.source || (t.type === "cron" && t.cron ? `cron:${a.id}:${t.cron}` : "");
+            if (key && !seenForAuto.has(key)) {
+              seenForAuto.add(key);
+              trigUsageCount.set(key, (trigUsageCount.get(key) ?? 0) + 1);
+            }
+          }
+        }
+
+        const rawTriggers = deriveTriggerDefsFromManifest(manifest);
+        const triggers: TriggerOverviewItem[] = rawTriggers.map((t) => {
+          const item: TriggerOverviewItem = {
+            ...t,
+            usedByAutomations: trigUsageCount.get(t.id) ?? 0,
+          };
+          if (t.type === "webhook") {
+            item.routePath = `/webhooks/${t.id}`;
+            if (t.secretBinding) {
+              const bound = env[t.secretBinding];
+              item.secretBound = typeof bound === "string" && bound.trim().length > 0;
+            }
+          } else if (t.type === "cron" && t.cron) {
+            const nextForCron = upcomingCronRunsUTC(
+              [{ automationId: t.id, project: "", repo: "", cron: t.cron, runtime: "", concurrency: "queue" }],
+              nowDate,
+              24,
+              1,
+            );
+            if (nextForCron.length > 0) {
+              item.nextScheduledAt = nextForCron[0].scheduledAt;
+            }
+          }
+          return item;
+        });
+
+        const projects = manifest.projects ?? [];
+        const inventory = defaultInventory(manifest);
+
         const overview: OverviewResponse = {
           generatedAt: nowDate.toISOString(),
           schemaVersion: manifest.schemaVersion,
           factoryName: manifest.factoryName,
+          ...(manifest.specSha256 ? { specSha256: manifest.specSha256 } : {}),
           controlRepo: env.CONTROL_REPO,
           operatorEmail: auth.identity.email,
           counts: {
@@ -289,7 +400,26 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
             activeRuns,
             waitingApprovalRuns,
             recentRuns: recentRuns.length,
+            runtimesTotal: runtimes.length,
+            runtimesOnline,
+            runtimesBusy,
+            runtimesOffline,
+            triggersTotal: triggers.length,
+            triggersEnabled: triggers.filter((t) => t.enabled).length,
+            webhooksTotal: triggers.filter((t) => t.type === "webhook").length,
+            cronsTotal: triggers.filter((t) => t.type === "cron").length,
+            projectsTotal: projects.length,
+            secretProvidersTotal: inventory.secretProvidersCount,
+            projectSecretsTotal: inventory.projectSecretsCount,
+            globalSkillsTotal: inventory.globalSkills.length,
+            allowedActorsTotal: inventory.allowedActorsCount,
           },
+          runtimes,
+          runnerStatusSource: runnerResult.status === "ok" ? "github" : runnerResult.status,
+          ...(runnerStatusHint ? { runnerStatusHint } : {}),
+          triggers,
+          projects,
+          inventory,
           automations,
           scheduledNext24h,
           recentRuns,

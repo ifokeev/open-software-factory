@@ -271,11 +271,66 @@ type RunnerPolicy struct {
 type Manifest struct {
 	SchemaVersion   string               `json:"schemaVersion"`
 	FactoryName     string               `json:"factoryName"`
+	SpecSHA256      string               `json:"specSha256,omitempty"`
 	AllowedActorIds []int64              `json:"allowedActorIds"`
 	Webhooks        []ManifestWebhook    `json:"webhooks"`
+	Triggers        []ManifestTriggerDef `json:"triggers,omitempty"`
+	Runtimes        []ManifestRuntime    `json:"runtimes,omitempty"`
+	Projects        []ManifestProject    `json:"projects,omitempty"`
+	Inventory       *ManifestInventory   `json:"inventory,omitempty"`
 	Routes          []ManifestRoute      `json:"routes"`
 	CronJobs        []ManifestCron       `json:"cronJobs"`
 	Automations     []ManifestAutomation `json:"automations,omitempty"`
+}
+
+// ManifestTriggerDef compiles non-secret trigger inventory metadata (enabled and disabled).
+type ManifestTriggerDef struct {
+	ID               string `json:"id"`
+	Type             string `json:"type"`
+	Enabled          bool   `json:"enabled"`
+	Description      string `json:"description,omitempty"`
+	Provider         string `json:"provider,omitempty"`
+	AuthType         string `json:"authType,omitempty"`
+	SecretBinding    string `json:"secretBinding,omitempty"`
+	Cron             string `json:"cron,omitempty"`
+	RateLimitPerHour int    `json:"rateLimitPerHour,omitempty"`
+}
+
+// ManifestRuntimeHarness exposes only the non-sensitive harness name and authMode.
+type ManifestRuntimeHarness struct {
+	Name     string `json:"name"`
+	AuthMode string `json:"authMode"`
+}
+
+// ManifestRuntime exposes non-secret runtime capacity, labels, and allowlisted projects (no SSH/commands).
+type ManifestRuntime struct {
+	Name         string                   `json:"name"`
+	Description  string                   `json:"description,omitempty"`
+	Location     string                   `json:"location"`
+	OS           string                   `json:"os"`
+	Arch         string                   `json:"arch"`
+	Slots        int                      `json:"slots"`
+	Isolation    string                   `json:"isolation"`
+	RunnerLabels []string                 `json:"runnerLabels"`
+	Harnesses    []ManifestRuntimeHarness `json:"harnesses"`
+	Projects     []string                 `json:"projects"`
+}
+
+// ManifestProject exposes project repository mapping and secret count (zero secret names/URIs).
+type ManifestProject struct {
+	ID             string `json:"id"`
+	Repo           string `json:"repo"`
+	DefaultRuntime string `json:"defaultRuntime"`
+	SecretCount    int    `json:"secretCount"`
+}
+
+// ManifestInventory summarizes zero-knowledge factory counts and global skill slugs.
+type ManifestInventory struct {
+	SecretProvidersCount int      `json:"secretProvidersCount"`
+	SecretProviderTypes  []string `json:"secretProviderTypes"`
+	ProjectSecretsCount  int      `json:"projectSecretsCount"`
+	GlobalSkills         []string `json:"globalSkills"`
+	AllowedActorsCount   int      `json:"allowedActorsCount"`
 }
 
 // ManifestWebhook compiles non-secret Cloudflare ingress verification metadata.

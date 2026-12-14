@@ -987,4 +987,231 @@ describe("Read-only Dashboard & Cloudflare Access Auth", () => {
     ).toBe(404);
     expect((await callFetch(new Request("https://hooks.example.com/healthz"))).status).toBe(200);
   });
+
+  it("reports zero-knowledge manifest inventory, trigger secret readiness, and live runner status", async () => {
+    const keyPair = (await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+    const pubJwk = (await crypto.subtle.exportKey("jwk", keyPair.publicKey)) as JsonWebKey & { kid?: string };
+    pubJwk.kid = "kid-inv";
+
+    const fixedNow = new Date("2026-12-14T02:00:00Z").getTime();
+    let runnersStatus = 200;
+
+    const fullManifest: Manifest = {
+      ...sampleManifest,
+      specSha256: "a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0",
+      triggers: [
+        {
+          id: "github",
+          type: "webhook",
+          enabled: true,
+          provider: "github",
+          authType: "hmac-sha256",
+          secretBinding: "GITHUB_WEBHOOK_SECRET",
+        },
+        {
+          id: "sentry",
+          type: "webhook",
+          enabled: true,
+          provider: "generic",
+          authType: "hmac-sha256",
+          secretBinding: "WEBHOOK_SECRET_SENTRY",
+          rateLimitPerHour: 30,
+        },
+        {
+          id: "weekday-morning",
+          type: "cron",
+          enabled: true,
+          cron: "0 6 * * 1-5",
+        },
+      ],
+      runtimes: [
+        {
+          name: "local",
+          location: "local",
+          os: "linux",
+          arch: "arm64",
+          slots: 2,
+          isolation: "vm",
+          runnerLabels: ["self-hosted", "osf-local"],
+          harnesses: [{ name: "codex", authMode: "subscription" }],
+          projects: ["my-app"],
+        },
+        {
+          name: "hetzner-eu",
+          location: "remote",
+          os: "linux",
+          arch: "x86_64",
+          slots: 1,
+          isolation: "vm",
+          runnerLabels: ["self-hosted", "hetzner-eu"],
+          harnesses: [{ name: "claude-code", authMode: "subscription" }],
+          projects: ["my-app"],
+        },
+        {
+          name: "backup-vm",
+          location: "remote",
+          os: "linux",
+          arch: "x86_64",
+          slots: 1,
+          isolation: "vm",
+          runnerLabels: ["self-hosted", "backup-vm"],
+          harnesses: [{ name: "codex", authMode: "subscription" }],
+          projects: ["my-app"],
+        },
+      ],
+      projects: [{ id: "my-app", repo: "myorg/my-app", defaultRuntime: "local", secretCount: 3 }],
+      inventory: {
+        secretProvidersCount: 2,
+        secretProviderTypes: ["1password", "sops"],
+        projectSecretsCount: 3,
+        globalSkills: ["conventional-commits", "pr-hygiene"],
+        allowedActorsCount: 1,
+      },
+    };
+
+    const worker = createWorker({
+      manifest: fullManifest,
+      now: () => fixedNow,
+      fetchImpl: async (input) => {
+        const u = String(input);
+        if (u.endsWith("/cdn-cgi/access/certs")) {
+          return new Response(JSON.stringify({ keys: [pubJwk] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (u.includes("/actions/runners")) {
+          if (runnersStatus === 403) {
+            return new Response(JSON.stringify({ message: "Resource not accessible by personal access token" }), {
+              status: 403,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              runners: [
+                {
+                  id: 1,
+                  name: "osf-local-1",
+                  os: "linux",
+                  status: "online",
+                  busy: false,
+                  labels: [{ name: "self-hosted" }, { name: "osf-local" }, { name: "arm64" }],
+                },
+                {
+                  id: 2,
+                  name: "osf-hetzner-1",
+                  os: "linux",
+                  status: "online",
+                  busy: true,
+                  labels: [{ name: "self-hosted" }, { name: "hetzner-eu" }],
+                },
+                {
+                  id: 3,
+                  name: "osf-backup-1",
+                  os: "linux",
+                  status: "offline",
+                  busy: false,
+                  labels: [{ name: "self-hosted" }, { name: "backup-vm" }],
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ workflow_runs: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    });
+
+    const token = await signTestJWT(keyPair.privateKey, "kid-inv", {
+      iss: "https://test-team.cloudflareaccess.com",
+      aud: "aud-inv",
+      exp: Math.floor(fixedNow / 1000) + 600,
+      email: "operator@example.com",
+      sub: "op-inv",
+    });
+
+    // Notice WEBHOOK_SECRET_SENTRY intentionally omitted to test secretBound=false without leaking GITHUB_WEBHOOK_SECRET value.
+    const env: Env = {
+      INGRESS_GUARD: makeGuardNamespace(),
+      GITHUB_WEBHOOK_SECRET: "SUPER_SECRET_DO_NOT_LEAK_WH",
+      GITHUB_DISPATCH_TOKEN: "SUPER_SECRET_DISPATCH_TOKEN",
+      CONTROL_REPO: "myorg/my-factory",
+      DASHBOARD_ENABLED: "true",
+      ACCESS_TEAM_DOMAIN: "https://test-team.cloudflareaccess.com",
+      ACCESS_AUD: "aud-inv",
+    };
+
+    const callFetch = (req: Request) =>
+      worker.fetch!(req as unknown as Parameters<NonNullable<typeof worker.fetch>>[0], env, {} as ExecutionContext);
+
+    const htmlResp = await callFetch(
+      new Request("https://hooks.example.com/", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    );
+    expect(htmlResp.status).toBe(200);
+    const html = await htmlResp.text();
+    expect(html).toContain("Runtimes Online");
+    expect(html).toContain("Manifest Inventory");
+    expect(html).toContain("spec #a1b2c3d4");
+
+    const apiResp = await callFetch(
+      new Request("https://hooks.example.com/api/overview", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    );
+    expect(apiResp.status).toBe(200);
+    const overviewText = await apiResp.text();
+    expect(overviewText).not.toContain("SUPER_SECRET_DO_NOT_LEAK_WH");
+    expect(overviewText).not.toContain("SUPER_SECRET_DISPATCH_TOKEN");
+
+    const data = JSON.parse(overviewText) as {
+      specSha256: string;
+      runnerStatusSource: string;
+      runnerStatusHint?: string;
+      githubError?: string;
+      counts: Record<string, number>;
+      runtimes: Array<{ name: string; status: string; runnersOnline: number; runnersBusy: number }>;
+      triggers: Array<{ id: string; secretBound?: boolean; routePath?: string }>;
+      projects: Array<{ id: string; secretCount: number }>;
+      inventory: { secretProvidersCount: number; secretProviderTypes: string[]; globalSkills: string[] };
+    };
+
+    expect(data.specSha256).toBe(fullManifest.specSha256);
+    expect(data.runnerStatusSource).toBe("github");
+    expect(data.githubError).toBeUndefined();
+    expect(data.counts.runtimesTotal).toBe(3);
+    expect(data.counts.runtimesOnline).toBe(1);
+    expect(data.counts.runtimesBusy).toBe(1);
+    expect(data.counts.runtimesOffline).toBe(1);
+    expect(data.runtimes.find((r) => r.name === "local")?.status).toBe("online");
+    expect(data.runtimes.find((r) => r.name === "hetzner-eu")?.status).toBe("busy");
+    expect(data.runtimes.find((r) => r.name === "backup-vm")?.status).toBe("offline");
+    expect(data.triggers.find((t) => t.id === "github")?.secretBound).toBe(true);
+    expect(data.triggers.find((t) => t.id === "sentry")?.secretBound).toBe(false);
+    expect(data.triggers.find((t) => t.id === "sentry")?.routePath).toBe("/webhooks/sentry");
+    expect(data.inventory.secretProviderTypes).toEqual(["1password", "sops"]);
+    expect(data.projects[0].secretCount).toBe(3);
+
+    // 403 on /actions/runners must degrade gracefully without setting githubError.
+    runnersStatus = 403;
+    const permResp = await callFetch(
+      new Request("https://hooks.example.com/api/overview", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    );
+    expect(permResp.status).toBe(200);
+    const permData = (await permResp.json()) as typeof data;
+    expect(permData.runnerStatusSource).toBe("permission_required");
+    expect(permData.runnerStatusHint).toContain("Administration: Read-only");
+    expect(permData.githubError).toBeUndefined();
+    expect(permData.runtimes.every((r) => r.status === "unknown")).toBe(true);
+  });
 });

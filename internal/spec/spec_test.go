@@ -1,8 +1,10 @@
 package spec
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -141,6 +143,35 @@ DO_NOT_LEAK_PROMPT
 	}
 	if manifest.Automations[1].ID != "paused-audit" || manifest.Automations[1].Enabled || manifest.Automations[1].ApprovalEnvironment != "prod-gate" {
 		t.Fatalf("unexpected disabled manifest automation: %+v", manifest.Automations[1])
+	}
+	if len(manifest.SpecSHA256) != 64 {
+		t.Fatalf("expected 64-char SpecSHA256, got %q", manifest.SpecSHA256)
+	}
+	if len(manifest.Triggers) != 3 {
+		t.Fatalf("expected 3 manifest triggers, got %d", len(manifest.Triggers))
+	}
+	if len(manifest.Runtimes) != 1 || manifest.Runtimes[0].Name != "local" || manifest.Runtimes[0].Slots != 2 {
+		t.Fatalf("unexpected manifest runtimes: %+v", manifest.Runtimes)
+	}
+	if len(manifest.Projects) != 1 || manifest.Projects[0].ID != "payments-api" || manifest.Projects[0].SecretCount != 2 {
+		t.Fatalf("unexpected manifest projects: %+v", manifest.Projects)
+	}
+	if manifest.Inventory == nil ||
+		manifest.Inventory.SecretProvidersCount != 2 ||
+		!slices.Equal(manifest.Inventory.SecretProviderTypes, []string{"1password", "env"}) ||
+		manifest.Inventory.ProjectSecretsCount != 2 ||
+		!slices.Equal(manifest.Inventory.GlobalSkills, []string{"pr-hygiene"}) ||
+		manifest.Inventory.AllowedActorsCount != 1 {
+		t.Fatalf("unexpected manifest inventory: %+v", manifest.Inventory)
+	}
+
+	// Strict zero-knowledge check: no vaults, provider IDs, secret URIs, or prompts leak into manifest JSON.
+	raw, _ := json.Marshal(manifest)
+	rawStr := string(raw)
+	for _, forbidden := range []string{"factory-payments-dev", "op-payments://", "DB_URL", "CERT_FILE", "DO_NOT_LEAK_PROMPT"} {
+		if strings.Contains(rawStr, forbidden) {
+			t.Fatalf("compiled manifest leaked forbidden secret/prompt token %q:\n%s", forbidden, rawStr)
+		}
 	}
 }
 

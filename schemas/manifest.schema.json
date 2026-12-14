@@ -297,6 +297,247 @@
           }
         }
       }
+    },
+    "specSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Deterministic SHA-256 fingerprint of signed factory configuration files."
+    },
+    "triggers": {
+      "type": "array",
+      "description": "All declared triggers from triggers/*.yaml (enabled and disabled; secret binding names only).",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "enabled"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "webhook",
+              "cron"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "generic",
+              "github"
+            ]
+          },
+          "authType": {
+            "type": "string",
+            "enum": [
+              "hmac-sha256",
+              "bearer"
+            ]
+          },
+          "secretBinding": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          },
+          "cron": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "rateLimitPerHour": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "runtimes": {
+      "type": "array",
+      "description": "Zero-knowledge runtime inventory (excludes SSH hosts, users, and CLI commands).",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "location",
+          "os",
+          "arch",
+          "slots",
+          "isolation",
+          "runnerLabels",
+          "harnesses",
+          "projects"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "description": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string",
+            "enum": [
+              "local",
+              "remote"
+            ]
+          },
+          "os": {
+            "type": "string",
+            "enum": [
+              "linux",
+              "macos"
+            ]
+          },
+          "arch": {
+            "type": "string",
+            "enum": [
+              "arm64",
+              "x86_64"
+            ]
+          },
+          "slots": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "isolation": {
+            "type": "string",
+            "enum": [
+              "vm",
+              "container",
+              "dedicated-user"
+            ]
+          },
+          "runnerLabels": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          },
+          "harnesses": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "authMode"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "$ref": "#/$defs/nonEmptyString"
+                },
+                "authMode": {
+                  "type": "string",
+                  "enum": [
+                    "subscription",
+                    "api-key"
+                  ]
+                }
+              }
+            }
+          },
+          "projects": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        }
+      }
+    },
+    "projects": {
+      "type": "array",
+      "description": "Zero-knowledge project inventory (excludes secret names and provider URIs).",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "repo",
+          "defaultRuntime",
+          "secretCount"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[^/\\s]+/[^/\\s]+$"
+          },
+          "defaultRuntime": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "secretCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "inventory": {
+      "type": "object",
+      "description": "Zero-knowledge aggregate counts across secrets, skills, and actors.",
+      "required": [
+        "secretProvidersCount",
+        "secretProviderTypes",
+        "projectSecretsCount",
+        "globalSkills",
+        "allowedActorsCount"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "secretProvidersCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "secretProviderTypes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "1password",
+              "sops",
+              "os-keychain",
+              "env",
+              "aws-secrets-manager",
+              "bitwarden",
+              "vault",
+              "gcp-secret-manager"
+            ]
+          }
+        },
+        "projectSecretsCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "globalSkills": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "allowedActorsCount": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     }
   },
   "$defs": {

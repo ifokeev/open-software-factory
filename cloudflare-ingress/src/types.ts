@@ -74,11 +74,61 @@ export interface ManifestCron {
   concurrency: ConcurrencyMode;
 }
 
+export interface ManifestTriggerDef {
+  id: string;
+  type: "webhook" | "cron";
+  enabled: boolean;
+  description?: string;
+  provider?: WebhookProvider;
+  authType?: "hmac-sha256" | "bearer";
+  secretBinding?: string;
+  cron?: string;
+  rateLimitPerHour?: number;
+}
+
+export interface ManifestRuntimeHarness {
+  name: string;
+  authMode: "subscription" | "api-key" | string;
+}
+
+export interface ManifestRuntime {
+  name: string;
+  description?: string;
+  location: "local" | "remote" | string;
+  os: "linux" | "macos" | string;
+  arch: "arm64" | "x86_64" | string;
+  slots: number;
+  isolation: "vm" | "container" | "dedicated-user" | string;
+  runnerLabels: string[];
+  harnesses: ManifestRuntimeHarness[];
+  projects: string[];
+}
+
+export interface ManifestProject {
+  id: string;
+  repo: string;
+  defaultRuntime: string;
+  secretCount: number;
+}
+
+export interface ManifestInventory {
+  secretProvidersCount: number;
+  secretProviderTypes: string[];
+  projectSecretsCount: number;
+  globalSkills: string[];
+  allowedActorsCount: number;
+}
+
 export interface Manifest {
   schemaVersion: string;
   factoryName: string;
+  specSha256?: string;
   allowedActorIds: number[];
   webhooks?: ManifestWebhook[];
+  triggers?: ManifestTriggerDef[];
+  runtimes?: ManifestRuntime[];
+  projects?: ManifestProject[];
+  inventory?: ManifestInventory;
   routes: ManifestRoute[];
   cronJobs: ManifestCron[];
   automations?: ManifestAutomation[];
@@ -167,6 +217,37 @@ export interface GitHubWorkflowRunSummary {
   htmlUrl: string;
 }
 
+export interface GitHubRunnerSummary {
+  id: number;
+  name: string;
+  os: string;
+  status: "online" | "offline" | string;
+  busy: boolean;
+  labels: string[];
+}
+
+export type RunnerFetchResult =
+  | { status: "ok"; runners: GitHubRunnerSummary[] }
+  | { status: "permission_required"; error: string }
+  | { status: "unavailable"; error: string };
+
+export type RuntimeHealthStatus = "online" | "busy" | "offline" | "unknown";
+
+export interface RuntimeOverviewItem extends ManifestRuntime {
+  status: RuntimeHealthStatus;
+  runnersTotal: number;
+  runnersOnline: number;
+  runnersBusy: number;
+  matchedRunners: Array<{ name: string; status: string; busy: boolean }>;
+}
+
+export interface TriggerOverviewItem extends ManifestTriggerDef {
+  routePath?: string;
+  secretBound?: boolean;
+  usedByAutomations: number;
+  nextScheduledAt?: string;
+}
+
 export interface AutomationOverviewItem extends ManifestAutomation {
   nextScheduledAt?: string;
   lastRun?: GitHubWorkflowRunSummary;
@@ -176,6 +257,7 @@ export interface OverviewResponse {
   generatedAt: string;
   schemaVersion: string;
   factoryName: string;
+  specSha256?: string;
   controlRepo: string;
   operatorEmail: string;
   counts: {
@@ -185,7 +267,26 @@ export interface OverviewResponse {
     activeRuns: number;
     waitingApprovalRuns: number;
     recentRuns: number;
+    runtimesTotal: number;
+    runtimesOnline: number;
+    runtimesBusy: number;
+    runtimesOffline: number;
+    triggersTotal: number;
+    triggersEnabled: number;
+    webhooksTotal: number;
+    cronsTotal: number;
+    projectsTotal: number;
+    secretProvidersTotal: number;
+    projectSecretsTotal: number;
+    globalSkillsTotal: number;
+    allowedActorsTotal: number;
   };
+  runtimes: RuntimeOverviewItem[];
+  runnerStatusSource: "github" | "permission_required" | "unavailable";
+  runnerStatusHint?: string;
+  triggers: TriggerOverviewItem[];
+  projects: ManifestProject[];
+  inventory: ManifestInventory;
   automations: AutomationOverviewItem[];
   scheduledNext24h: ScheduledRunItem[];
   recentRuns: GitHubWorkflowRunSummary[];

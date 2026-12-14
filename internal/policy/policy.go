@@ -1,8 +1,6 @@
 package policy
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -82,50 +80,10 @@ func CompileRunnerPolicy(tree *spec.FactoryTree, runtimeName, controlRepo, workd
 	}, nil
 }
 
-// ComputeTreeSHA256 hashes factory.yaml, secrets/*.yaml, triggers/*.yaml, runtimes/*.yaml,
-// automations/*.md, and skills/*/SKILL.md in deterministic path order so drift between local
-// policy and Git control repo is detectable.
+// ComputeTreeSHA256 delegates to spec.ComputeTreeSHA256 so runner policy and compiled
+// Cloudflare manifest always share an identical spec fingerprint.
 func ComputeTreeSHA256(rootDir string) (string, error) {
-	var paths []string
-	candidates := []string{
-		filepath.Join(rootDir, "factory.yaml"),
-	}
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			paths = append(paths, p)
-		}
-	}
-	for _, glob := range []string{
-		filepath.Join(rootDir, "secrets", "*.yaml"),
-		filepath.Join(rootDir, "triggers", "*.yaml"),
-		filepath.Join(rootDir, "runtimes", "*.yaml"),
-		filepath.Join(rootDir, "automations", "*.md"),
-		filepath.Join(rootDir, "skills", "*", "SKILL.md"),
-	} {
-		matches, err := filepath.Glob(glob)
-		if err != nil {
-			return "", err
-		}
-		paths = append(paths, matches...)
-	}
-	sort.Strings(paths)
-
-	h := sha256.New()
-	for _, p := range paths {
-		rel, err := filepath.Rel(rootDir, p)
-		if err != nil {
-			return "", err
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return "", err
-		}
-		h.Write([]byte(filepath.ToSlash(rel)))
-		h.Write([]byte{0})
-		h.Write(data)
-		h.Write([]byte{0})
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return spec.ComputeTreeSHA256(rootDir)
 }
 
 // LoadRunnerPolicy reads and schema-validates a runner-policy.yaml file.
