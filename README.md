@@ -1,10 +1,12 @@
 <p align="center">
-  <img src="./docs/assets/header.webp" alt="Open Software Factory — Git-native autonomous coding workflows" width="100%" />
+  <a href="https://open-software-factory.dev">
+    <img src="./docs/assets/header.webp" alt="Open Software Factory — Git-native autonomous coding workflows" width="100%" />
+  </a>
 </p>
 
 # Open Software Factory
 
-`osfs/0.1` · Go 1.24+ · Cloudflare Workers (`cf` CLI) · Terraform / OpenTofu
+[open-software-factory.dev](https://open-software-factory.dev) · `osfs/0.1` · Go 1.24+ · Cloudflare Workers (`cf` CLI) · Terraform / OpenTofu
 
 A declarative, Git-native control plane for running subscription-backed and self-hosted coding CLIs (`codex`, `claude-code`, `antigravity`, `muse`, `deepseek`, `opencode`, `gemini`, `aider`, `goose`, `amp`, `cline`, `cursor`, `copilot`, or `custom`) inside isolated Linux VMs—orchestrated by GitHub Actions and triggered by a thin Cloudflare Worker.
 
@@ -72,7 +74,7 @@ run all relevant tests and checks, and open a draft pull request on a `factory/*
 Install `osf` and `osf-run` from GitHub Releases (verifies `checksums.txt` SHA-256 automatically):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ifokeev/open-software-factory/main/scripts/install.sh | sh
+curl -fsSL https://open-software-factory.dev/install.sh | sh
 ```
 
 Or install directly with Go (`1.24+`):

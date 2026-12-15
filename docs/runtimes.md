@@ -41,7 +41,7 @@ orb -m local sudo bash -c '
 '
 
 # Install Linux osf-run & osf inside the VM from GitHub Releases:
-orb -m local bash -c 'curl -fsSL https://raw.githubusercontent.com/ifokeev/open-software-factory/main/scripts/install.sh | OSF_INSTALL_DIR=/usr/local/bin sudo -E sh'
+orb -m local bash -c 'curl -fsSL https://open-software-factory.dev/install.sh | OSF_INSTALL_DIR=/usr/local/bin sudo -E sh'
 
 # Or copy locally cross-compiled binaries (`make build-all`) into the VM:
 # orb -m local sudo install -m 0755 ./bin/osf-run-linux-arm64 /usr/local/bin/osf-run
