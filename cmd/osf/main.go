@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ifokeev/open-software-factory/internal/bootstrap"
+	"github.com/ifokeev/open-software-factory/internal/harness"
 	"github.com/ifokeev/open-software-factory/internal/scaffold"
 	"github.com/ifokeev/open-software-factory/internal/spec"
 	"github.com/ifokeev/open-software-factory/internal/status"
@@ -43,6 +44,8 @@ func run(args []string) error {
 		return cmdResolveDispatch(args[1:])
 	case "status":
 		return cmdStatus(args[1:])
+	case "harnesses":
+		return cmdHarnesses(args[1:])
 	case "runtime":
 		return cmdRuntime(args[1:])
 	case "version", "--version", "-v":
@@ -65,6 +68,7 @@ Usage:
   osf validate [dir]                       Validate factory.yaml, secrets, triggers, runtimes, automations, and skills
   osf compile [dir] [--out manifest.json]  Compile deterministic routes & UTC crons for Cloudflare
   osf status [dir] [flags]                 Show automations, 24h UTC schedule, recent runs, and optional runtime health
+  osf harnesses [--json]                   List all built-in coding agent harness adapters & aliases
   osf resolve-dispatch [flags]             Validate workflow_dispatch inputs and output execution plan
   osf runtime bootstrap <name> [flags]     Commission an isolated Linux VM runtime over SSH/Orb/Lima
   osf runtime status <name> [flags]        Check runtime policy SHA-256 drift and runner health
@@ -374,8 +378,9 @@ func cmdRuntimeBootstrap(runtimeName string, args []string) error {
 	workdirRoot := fs.String("workdir-root", "/var/lib/osf/work", "Host workdir root enforced by runner-policy.yaml")
 	opTokenEnv := fs.String("op-token-env", "", "Host env var containing per-runtime OP_SERVICE_ACCOUNT_TOKEN to stream")
 	runnerTokenEnv := fs.String("runner-token-env", "", "Host env var containing one-time GitHub runner registration token")
-	skipCodex := fs.Bool("skip-codex-login", false, "Skip `codex login` check")
-	reauth := fs.Bool("reauth", false, "Re-run `codex login --device-auth` under osf-agent")
+	skipCodex := fs.Bool("skip-codex-login", false, "Alias for --skip-harness-auth")
+	skipAuth := fs.Bool("skip-harness-auth", false, "Skip non-interactive harness auth checks under osf-agent")
+	reauth := fs.Bool("reauth", false, "Re-run harness auth login (where supported) under osf-agent")
 	dryRun := fs.Bool("dry-run", false, "Print bootstrap plan without modifying the target VM")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -418,6 +423,7 @@ func cmdRuntimeBootstrap(runtimeName string, args []string) error {
 		OnePasswordServiceToken: opToken,
 		RunnerRegToken:          regToken,
 		SkipCodexLogin:          *skipCodex,
+		SkipHarnessAuth:         *skipAuth,
 		Reauth:                  *reauth,
 		DryRun:                  *dryRun,
 	})
@@ -466,8 +472,46 @@ func cmdRuntimeStatus(runtimeName string, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Runtime %s (%s):\n  Policy in sync: %v (expected=%s remote=%s)\n  Runner service: %s\n  Codex auth:     %s\n",
-		rep.RuntimeName, rep.Target, rep.PolicyInSync, rep.ExpectedSHA, rep.RemoteSHA, rep.RunnerService, rep.CodexAuth)
+	authDisplay := rep.CodexAuth
+	if len(rep.HarnessAuth) > 0 {
+		parts := make([]string, 0, len(rep.HarnessAuth))
+		for _, k := range spec.SortedKeys(rep.HarnessAuth) {
+			parts = append(parts, k+"="+rep.HarnessAuth[k])
+		}
+		authDisplay = strings.Join(parts, ", ")
+	}
+	fmt.Printf("Runtime %s (%s):\n  Policy in sync: %v (expected=%s remote=%s)\n  Runner service: %s\n  Harness auth:   %s\n",
+		rep.RuntimeName, rep.Target, rep.PolicyInSync, rep.ExpectedSHA, rep.RemoteSHA, rep.RunnerService, authDisplay)
+	return nil
+}
+
+func cmdHarnesses(args []string) error {
+	fs := flag.NewFlagSet("harnesses", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "Emit harness catalog as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	catalog := harness.Catalog()
+	if *asJSON {
+		raw, err := json.MarshalIndent(catalog, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(raw))
+		return nil
+	}
+	fmt.Printf("%-14s %-10s %-26s %s\n", "ADAPTER", "BINARY", "ALIASES", "DESCRIPTION")
+	for _, info := range catalog {
+		bin := info.DefaultCommand
+		if bin == "" {
+			bin = "<command>"
+		}
+		aliases := "-"
+		if len(info.Aliases) > 0 {
+			aliases = strings.Join(info.Aliases, ", ")
+		}
+		fmt.Printf("%-14s %-10s %-26s %s\n", info.Name, bin, aliases, info.Description)
+	}
 	return nil
 }
 

@@ -165,10 +165,21 @@ type Runtime struct {
 
 // HarnessConfig defines a CLI coding agent available on a runtime.
 type HarnessConfig struct {
-	Command     string `yaml:"command" json:"command"`
-	AuthMode    string `yaml:"authMode" json:"authMode"`
-	SandboxMode string `yaml:"sandboxMode" json:"sandboxMode"`
-	Model       string `yaml:"model,omitempty" json:"model,omitempty"`
+	Adapter     string   `yaml:"adapter,omitempty" json:"adapter,omitempty"`
+	Command     string   `yaml:"command" json:"command"`
+	AuthMode    string   `yaml:"authMode" json:"authMode"`
+	SandboxMode string   `yaml:"sandboxMode" json:"sandboxMode"`
+	Model       string   `yaml:"model,omitempty" json:"model,omitempty"`
+	Args        []string `yaml:"args,omitempty" json:"args,omitempty"`
+	PromptMode  string   `yaml:"promptMode,omitempty" json:"promptMode,omitempty"`
+}
+
+// EffectiveAdapter returns the explicit adapter override when set, otherwise the harness key.
+func (h HarnessConfig) EffectiveAdapter(harnessKey string) string {
+	if strings.TrimSpace(h.Adapter) != "" {
+		return h.Adapter
+	}
+	return harnessKey
 }
 
 // SSHConfig optionally specifies transport details for `osf runtime bootstrap`.

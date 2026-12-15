@@ -60,7 +60,19 @@ osf status [dir] [flags]
 | `--control-repo` | *(auto)* | Control GitHub repository (`owner/name`, auto-detected from `git remote get-url origin` when omitted) |
 | `--window` | `"24h"` | Upcoming UTC cron lookahead window (Go duration, e.g. `24h`, `48h`) |
 | `--limit` | `15` | Maximum recent GitHub Actions workflow runs to fetch |
-| `--check-runtimes` | `false` | Query registered VMs via `osf runtime status` for policy SHA-256 sync, runner service, and `codex` auth |
+| `--check-runtimes` | `false` | Query registered VMs via `osf runtime status` for policy SHA-256 sync, runner service, and harness auth |
+
+### `osf harnesses`
+
+List all 13 built-in coding agent harness adapters plus `custom`, including default executables, aliases, and supported auth modes.
+
+```bash
+osf harnesses [--json]
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--json` | `false` | Emit harness catalog as JSON |
 | `--github-api-url` | `"https://api.github.com"` | GitHub REST API base URL |
 | `--no-github` | `false` | Skip GitHub Actions API queries (show local inventory + UTC schedule only) |
 | `--json` | `false` | Emit machine-readable JSON status report |
@@ -90,7 +102,7 @@ osf resolve-dispatch [flags]
 
 ### `osf runtime bootstrap`
 
-Commission an isolated Linux VM runtime: write host-immutable `/etc/osf/runner-policy.yaml` (`0644 root:root`), optionally stream `OP_SERVICE_ACCOUNT_TOKEN` to `/etc/osf/env` (`0600 osf-broker:osf-broker`), register `actions/runner`, verify `codex login`, and run isolation preflight checks.
+Commission an isolated Linux VM runtime: write host-immutable `/etc/osf/runner-policy.yaml` (`0644 root:root`), optionally stream `OP_SERVICE_ACCOUNT_TOKEN` to `/etc/osf/env` (`0600 osf-broker:osf-broker`), register `actions/runner`, verify configured harness binaries and non-interactive auth checks, and run isolation preflight checks.
 
 ```bash
 osf runtime bootstrap <runtime-name> [flags]
@@ -105,13 +117,13 @@ osf runtime bootstrap <runtime-name> [flags]
 | `--workdir-root` | `"/var/lib/osf/work"` | Host workdir root enforced by `runner-policy.yaml` |
 | `--op-token-env` | `""` | Host env var containing per-runtime `OP_SERVICE_ACCOUNT_TOKEN` |
 | `--runner-token-env` | `""` | Host env var containing one-time GitHub runner registration token |
-| `--skip-codex-login` | `false` | Skip `codex login status` verification |
-| `--reauth` | `false` | Run `codex login --device-auth` under `osf-agent` |
+| `--skip-harness-auth` | `false` | Skip non-interactive harness auth checks (`--skip-codex-login` accepted as an alias) |
+| `--reauth` | `false` | Run supported non-interactive re-authentication command under `osf-agent` |
 | `--dry-run` | `false` | Print bootstrap steps and `specSha256` without modifying the VM |
 
 ### `osf runtime status`
 
-Check `/etc/osf/runner-policy.yaml` `specSha256` drift against the local Git tree, `osf-runner.service` state, and `codex login status`.
+Check `/etc/osf/runner-policy.yaml` `specSha256` drift against the local Git tree, `osf-runner.service` state, and configured harness auth checks.
 
 ```bash
 osf runtime status <runtime-name> [--factory-dir .] [--host <host>] [--tf-dir <dir>]

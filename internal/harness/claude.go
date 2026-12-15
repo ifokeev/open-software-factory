@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ifokeev/open-software-factory/internal/policy"
 	"github.com/ifokeev/open-software-factory/internal/secrets"
 )
 
@@ -50,6 +49,7 @@ func BuildClaudeExecArgs(req RunRequest, stagedSkillsDir string) []string {
 	if req.Model != "" {
 		args = append(args, "--model", req.Model)
 	}
+	args = append(args, req.ExtraArgs...)
 	return args
 }
 
@@ -100,7 +100,9 @@ func (c *ClaudeCodeAdapter) Run(ctx context.Context, req RunRequest) (*RunResult
 		}, nil
 	}
 
-	childEnv := policy.ScrubMasterEnv(os.Environ(), req.Env)
+	childEnv := prepareChildEnv(os.Environ(), req.Env, map[string]string{
+		"OSF_SKILLS_DIR": skillsDir,
+	}, req.AgentUser)
 	runCtx, cancel := context.WithTimeout(ctx, req.Timeout)
 	defer cancel()
 

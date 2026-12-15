@@ -10,6 +10,33 @@ harnesses:
     command: "codex"
     authMode: subscription
     sandboxMode: workspace-write
+  # Optional additional harnesses (install binaries inside the VM first):
+  # claude-code:
+  #   command: "claude"
+  #   authMode: subscription
+  #   sandboxMode: workspace-write
+  # antigravity:
+  #   command: "agy"
+  #   authMode: subscription
+  #   sandboxMode: workspace-write
+  # muse:
+  #   command: "muse"
+  #   authMode: subscription
+  #   sandboxMode: workspace-write
+  # deepseek:
+  #   command: "dsh"
+  #   authMode: api-key
+  #   sandboxMode: workspace-write
+  # opencode:
+  #   command: "opencode"
+  #   authMode: subscription
+  #   sandboxMode: workspace-write
+  # my-custom-cli:
+  #   adapter: custom
+  #   command: "/usr/local/bin/my-cli"
+  #   authMode: subscription
+  #   sandboxMode: workspace-write
+  #   args: ["run", "--cwd", "{{workdir}}", "--prompt", "{{prompt}}"]
 projects: [my-app]
 ssh:
   user: osf-admin

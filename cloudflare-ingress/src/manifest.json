@@ -1,7 +1,7 @@
 {
   "schemaVersion": "osfs/0.1",
   "factoryName": "my-factory",
-  "specSha256": "5bc7050807a8847592df45c6595005517807d82cb4afe4f7c50b6f3e52087125",
+  "specSha256": "a424c7aee66c86e7e3a446dcbea7a4db7b2168585f2e062ea0444dbee651e3ee",
   "allowedActorIds": [
     12345
   ],

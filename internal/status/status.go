@@ -99,13 +99,14 @@ type WorkflowRun struct {
 
 // RuntimeHealth captures live VM runner status when `--check-runtimes` is passed.
 type RuntimeHealth struct {
-	RuntimeName   string `json:"runtimeName"`
-	Location      string `json:"location"`
-	Target        string `json:"target"`
-	PolicyInSync  bool   `json:"policyInSync"`
-	RunnerService string `json:"runnerService"`
-	CodexAuth     string `json:"codexAuth"`
-	Error         string `json:"error,omitempty"`
+	RuntimeName   string            `json:"runtimeName"`
+	Location      string            `json:"location"`
+	Target        string            `json:"target"`
+	PolicyInSync  bool              `json:"policyInSync"`
+	RunnerService string            `json:"runnerService"`
+	CodexAuth     string            `json:"codexAuth"`
+	HarnessAuth   map[string]string `json:"harnessAuth,omitempty"`
+	Error         string            `json:"error,omitempty"`
 }
 
 // ParsedRunTitle holds fields extracted from factory-dispatch.yml's run-name.
@@ -454,6 +455,7 @@ func collectRuntimeHealth(ctx context.Context, tree *spec.FactoryTree, tfFactory
 			PolicyInSync:  st.PolicyInSync,
 			RunnerService: st.RunnerService,
 			CodexAuth:     st.CodexAuth,
+			HarnessAuth:   st.HarnessAuth,
 		})
 	}
 	return out
@@ -587,11 +589,11 @@ func FormatTable(w io.Writer, rep *Report, now time.Time) {
 
 	if len(rep.Runtimes) > 0 {
 		fmt.Fprintln(w, "\nRUNTIMES")
-		fmt.Fprintf(w, "  %-18s %-10s %-14s %-12s %s\n",
-			"NAME", "POLICY", "RUNNER", "CODEX AUTH", "DETAIL")
+		fmt.Fprintf(w, "  %-18s %-10s %-14s %-18s %s\n",
+			"NAME", "POLICY", "RUNNER", "HARNESS AUTH", "DETAIL")
 		for _, rt := range rep.Runtimes {
 			if rt.Error != "" {
-				fmt.Fprintf(w, "  %-18s %-10s %-14s %-12s %s\n",
+				fmt.Fprintf(w, "  %-18s %-10s %-14s %-18s %s\n",
 					truncate(rt.RuntimeName, 18), "error", "-", "-", rt.Error)
 				continue
 			}
@@ -599,15 +601,27 @@ func FormatTable(w io.Writer, rep *Report, now time.Time) {
 			if rt.PolicyInSync {
 				policyStr = "in-sync"
 			}
-			fmt.Fprintf(w, "  %-18s %-10s %-14s %-12s %s\n",
+			authSummary := formatHarnessAuth(rt)
+			fmt.Fprintf(w, "  %-18s %-10s %-14s %-18s %s\n",
 				truncate(rt.RuntimeName, 18),
 				policyStr,
 				rt.RunnerService,
-				rt.CodexAuth,
+				truncate(authSummary, 18),
 				rt.Target,
 			)
 		}
 	}
+}
+
+func formatHarnessAuth(rt RuntimeHealth) string {
+	if len(rt.HarnessAuth) == 0 {
+		return rt.CodexAuth
+	}
+	parts := make([]string, 0, len(rt.HarnessAuth))
+	for _, k := range spec.SortedKeys(rt.HarnessAuth) {
+		parts = append(parts, k+"="+rt.HarnessAuth[k])
+	}
+	return strings.Join(parts, ",")
 }
 
 func summarizeTriggers(triggers []spec.Trigger) string {

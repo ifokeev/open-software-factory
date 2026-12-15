@@ -10,6 +10,7 @@ Documentation is organized by purpose so you can jump straight to a conceptual o
 ## Setup & Operations
 
 - [GitHub Control Plane Setup](./github-setup.md) — Harden your private factory repository, create the scoped Target-Repo GitHub App, configure target branch rulesets, and add optional Environment approval gates.
+- [Coding Agent Harnesses](./harnesses.md) — Configure `codex`, `claude-code`, `antigravity`, `muse`, `deepseek`, `opencode`, `gemini`, `aider`, `goose`, `amp`, `cline`, `cursor`, `copilot`, or `custom` CLI runners.
 - [Runtimes & VM Provisioning](./runtimes.md) — Set up local (OrbStack/Lima) or remote (Hetzner/Terraform) Ubuntu VMs and manage them with `osf runtime bootstrap`, `status`, and `revoke`.
 - [Secrets Configuration](./secrets.md) — Configure `secrets/<id>.yaml` providers (1Password, SOPS + age, env, Vault, AWS/GCP, Bitwarden, OS Keychain), wire `factory.yaml` URIs, and test locally.
 - [Cloudflare Ingress Setup](./cloudflare-setup.md) — Deploy the `cloudflare-ingress/` Worker using the `cf` CLI, configure secrets, wire GitHub webhooks, and automate CI deployments.
