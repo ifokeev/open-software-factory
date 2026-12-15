@@ -8,6 +8,12 @@
 
 A declarative, Git-native control plane for running subscription-backed coding CLIs (`codex`, `claude-code`) inside isolated Linux VMs—orchestrated by GitHub Actions and triggered by a thin Cloudflare Worker.
 
+## Why Open Software Factory
+
+<p align="center">
+  <img src="./docs/assets/why-osf.webp" alt="Why Open Software Factory — Put your Codex and Claude Code on autopilot: 01 You assign work (autopilot issue label, Sentry alerts, or cron), 02 Your isolated Linux VM runs codex or claude-code on your existing subscription, 03 You review and merge a ready Draft PR (tests pass, main locked, human review) — delivering $0 per-token API bills, safe execution while you sleep, and one repo for all projects" width="100%" />
+</p>
+
 ## How it works
 
 <p align="center">
