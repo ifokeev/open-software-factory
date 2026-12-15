@@ -89,11 +89,11 @@ The Worker can serve a strictly read-only operations overview (`GET /` and `GET 
 It exposes zero write controls and zero secret values.
 
 <p align="center">
-  <img src="./assets/cloudflare-split-hosts.png" alt="Cloudflare split-host ingress architecture: 01 PUBLIC WEBHOOKS hooks.<yourdomain> (POST /webhooks/<name>, HMAC-SHA256/Bearer verified, 404 on / and /api/*) and 02 OPERATOR DASHBOARD ops.<yourdomain> (GET / and GET /api/overview, Cloudflare Access Cf-Access-Jwt-Assertion verified, 404 on /webhooks/*) both routed to 03 IngressGuardDO (single Worker, zero vault secrets, deduplicates, 1m UTC cron, SQLite logs, ref-only dispatch, fail-closed by default)" width="100%" />
+  <img src="./assets/cloudflare-split-hosts.webp" alt="Cloudflare split-host ingress architecture: 01 PUBLIC WEBHOOKS hooks.<yourdomain> (POST /webhooks/<name>, HMAC-SHA256/Bearer verified, 404 on / and /api/*) and 02 OPERATOR DASHBOARD ops.<yourdomain> (GET / and GET /api/overview, Cloudflare Access Cf-Access-Jwt-Assertion verified, 404 on /webhooks/*) both routed to 03 IngressGuardDO (single Worker, zero vault secrets, deduplicates, 1m UTC cron, SQLite logs, ref-only dispatch, fail-closed by default)" width="100%" />
 </p>
 
 <p align="center">
-  <img src="./assets/dashboard-preview.png" alt="Preview of the Open Software Factory read-only Cloudflare Access dashboard showing zero-knowledge manifest strip, live runtime status, trigger secret readiness, automations table, 24h UTC schedule, recent GitHub Actions runs, and Webhook and Cron Logs" width="100%" />
+  <img src="./assets/dashboard-preview.webp" alt="Preview of the Open Software Factory read-only Cloudflare Access dashboard showing zero-knowledge manifest strip, live runtime status, trigger secret readiness, automations table, 24h UTC schedule, recent GitHub Actions runs, and Webhook and Cron Logs" width="100%" />
 </p>
 
 1. Route two custom domains to the Worker so webhooks and the dashboard stay isolated:

@@ -5,7 +5,7 @@ Open Software Factory assumes the coding CLI harness (and any repository code or
 ## Trust Zones & Blast Radius
 
 <p align="center">
-  <img src="./assets/secrets-boundaries.png" alt="Secret trust boundaries: Secret flow goes 01 GIT REPO secrets/ (secrets/<id>.yaml and *.enc.yaml, zero plaintext keys in Git) to 02 VM BROKER osf-broker (/etc/osf/env 0600, resolves project allowlist, scrubs master vault tokens) to 03 VM AGENT osf-agent (codex and claude-code, scoped run secrets only, redacted log streams). Isolated separately below with zero vault access: OUTSIDE SECRET PATH CLOUDFLARE EDGE (holds only Cloudflare Worker webhook HMAC/Bearer auth and GITHUB_DISPATCH_TOKEN, never reads secrets/ or vaults, no direct VM access)." width="100%" />
+  <img src="./assets/secrets-boundaries.webp" alt="Secret trust boundaries: Secret flow goes 01 GIT REPO secrets/ (secrets/<id>.yaml and *.enc.yaml, zero plaintext keys in Git) to 02 VM BROKER osf-broker (/etc/osf/env 0600, resolves project allowlist, scrubs master vault tokens) to 03 VM AGENT osf-agent (codex and claude-code, scoped run secrets only, redacted log streams). Isolated separately below with zero vault access: OUTSIDE SECRET PATH CLOUDFLARE EDGE (holds only Cloudflare Worker webhook HMAC/Bearer auth and GITHUB_DISPATCH_TOKEN, never reads secrets/ or vaults, no direct VM access)." width="100%" />
 </p>
 
 | Component | Credentials Held | Network Exposure | Worst-Case Compromise Impact |
@@ -21,7 +21,7 @@ Open Software Factory assumes the coding CLI harness (and any repository code or
 ### 1. Three-User VM Isolation & Host-Immutable Policy
 
 <p align="center">
-  <img src="./assets/vm-isolation.png" alt="Isolated Ubuntu 24.04 VM three-user boundary: 01 BOOTSTRAP ONLY osf-admin to 02 PRIVILEGED BROKER osf-broker to 03 UNTRUSTED SANDBOX osf-agent with zero /etc/osf/env access" width="100%" />
+  <img src="./assets/vm-isolation.webp" alt="Isolated Ubuntu 24.04 VM three-user boundary: 01 BOOTSTRAP ONLY osf-admin to 02 PRIVILEGED BROKER osf-broker to 03 UNTRUSTED SANDBOX osf-agent with zero /etc/osf/env access" width="100%" />
 </p>
 
 Provisioned Linux VMs separate duties across three non-root OS accounts:

@@ -5,7 +5,7 @@ Open Software Factory separates **ingress routing**, **control-plane orchestrati
 ## End-to-End Execution Lifecycle
 
 <p align="center">
-  <img src="./assets/webhook-flow.png" alt="How external triggers reach the agent: 01 EVENT SOURCE User or Tool (GitHub, Sentry, Linear: labels issue autopilot or fires signed HTTP POST) to 02 CLOUDFLARE Trigger Ingress (POST /webhooks/<name>: matches triggers/*.yaml, checks HMAC & logs run, sends ref IDs with no body) to 03 GITHUB ACTIONS Dispatch & Gate (factory-dispatch.yml: runs automation by name, optional human approval, assigns runner to VM) to 04 LINUX VM Verify & Code (Isolated agent runner: fetches issue via API, injects externalId ref, opens reviewable Draft PR)" width="100%" />
+  <img src="./assets/webhook-flow.webp" alt="How external triggers reach the agent: 01 EVENT SOURCE User or Tool (GitHub, Sentry, Linear: labels issue autopilot or fires signed HTTP POST) to 02 CLOUDFLARE Trigger Ingress (POST /webhooks/<name>: matches triggers/*.yaml, checks HMAC & logs run, sends ref IDs with no body) to 03 GITHUB ACTIONS Dispatch & Gate (factory-dispatch.yml: runs automation by name, optional human approval, assigns runner to VM) to 04 LINUX VM Verify & Code (Isolated agent runner: fetches issue via API, injects externalId ref, opens reviewable Draft PR)" width="100%" />
 </p>
 
 ```mermaid
@@ -79,7 +79,7 @@ Instead of maintaining a long-running backend API, database, and web dashboard:
 ## Global vs. Repo-Local Skills
 
 <p align="center">
-  <img src="./assets/skills-precedence.png" alt="Three-tier skills precedence: 01 FACTORY GLOBAL my-factory/skills/ (pr-hygiene, conventional-commits, staged read-only 0444/0555) and 02 REPO OVERRIDE target-repo/.agents/ (.agents, .codex, .claude wins on slug match) staged into 03 VM RUNNER SESSION osf-agent ephemeral CODEX_HOME; strictly separated from my-factory/.agents/skills/ (configure-factory and AGENTS.md, local assistant only, never copied to target VMs)" width="100%" />
+  <img src="./assets/skills-precedence.webp" alt="Three-tier skills precedence: 01 FACTORY GLOBAL my-factory/skills/ (pr-hygiene, conventional-commits, staged read-only 0444/0555) and 02 REPO OVERRIDE target-repo/.agents/ (.agents, .codex, .claude wins on slug match) staged into 03 VM RUNNER SESSION osf-agent ephemeral CODEX_HOME; strictly separated from my-factory/.agents/skills/ (configure-factory and AGENTS.md, local assistant only, never copied to target VMs)" width="100%" />
 </p>
 
 Skills follow the `skills/<slug>/SKILL.md` convention defined in `osfs/0.1`:
@@ -103,7 +103,7 @@ Each automation declares one concurrency policy in `automations/<name>.md`:
 When `approvalEnvironment` is set in an automation's frontmatter, `factory-dispatch.yml` pauses between `plan` and `execute` inside a GitHub Environment gate:
 
 <p align="center">
-  <img src="./assets/approval-flow.png" alt="Human approval gate: JOB 01 PLAN on ubuntu-latest (Runs osf resolve-dispatch, validates signed main spec, checks approvalEnvironment) to JOB 02 APPROVE paused in GitHub Environment (Notifies GitHub UI and Mobile, linked from CF Dashboard, skipped if gate unset) to JOB 03 EXECUTE on Isolated Linux VM (Starts only after approval, resolves scoped secrets, runs codex and claude-code)" width="100%" />
+  <img src="./assets/approval-flow.webp" alt="Human approval gate: JOB 01 PLAN on ubuntu-latest (Runs osf resolve-dispatch, validates signed main spec, checks approvalEnvironment) to JOB 02 APPROVE paused in GitHub Environment (Notifies GitHub UI and Mobile, linked from CF Dashboard, skipped if gate unset) to JOB 03 EXECUTE on Isolated Linux VM (Starts only after approval, resolves scoped secrets, runs codex and claude-code)" width="100%" />
 </p>
 
 Because the VM only picks up `execute` after approval, no secrets are resolved and no repository code changes while the run is in `waiting` state. *(On GitHub Free private repos without Environment required reviewers, omit `approvalEnvironment`—setting `trustCloudflareHmac: true` for generic webhooks—and use the Draft PR as your human review gate.)*
@@ -116,5 +116,5 @@ Because every automation dispatches through one workflow (`factory-dispatch.yml`
 - **Cloudflare Read-Only Dashboard** (`GET /` and `GET /api/overview` inside `cloudflare-ingress/`, off by default) gates browser and JSON access behind verified Cloudflare Access JWTs (`Cf-Access-Jwt-Assertion`), displaying a zero-knowledge manifest overview (`specSha256`, projects, secret provider types/counts, global skill slugs), trigger readiness (`SECRET BOUND` vs `MISSING SECRET`), live self-hosted runner status (`online`, `busy`, `offline` when `Administration: Read-only` is granted on `GITHUB_DISPATCH_TOKEN`), 24h UTC schedule, recent runs, approval waits, and filterable **Webhook & Cron Logs** (`All`, `Webhooks`, `Cron`, `Rejected`) in `IngressGuardDO` SQLite storage while linking directly to GitHub for approvals and full job logs.
 
 <p align="center">
-  <img src="./assets/dashboard-preview.png" alt="Preview of the Open Software Factory read-only Cloudflare Access dashboard showing zero-knowledge manifest overview, live runtime status, trigger readiness, automations, 24h UTC schedule, recent workflow runs, and Webhook and Cron Logs" width="100%" />
+  <img src="./assets/dashboard-preview.webp" alt="Preview of the Open Software Factory read-only Cloudflare Access dashboard showing zero-knowledge manifest overview, live runtime status, trigger readiness, automations, 24h UTC schedule, recent workflow runs, and Webhook and Cron Logs" width="100%" />
 </p>

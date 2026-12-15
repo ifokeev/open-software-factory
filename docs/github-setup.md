@@ -30,7 +30,7 @@ Configure your private factory repository, a scoped Target-Repo GitHub App with 
 ## 2. Create Your Own Target-Repo GitHub App
 
 <p align="center">
-  <img src="./assets/github-app-setup.png" alt="Self-hosted Target-Repo GitHub App flow: 01 YOUR GITHUB ACCOUNT Private GitHub App (installed on selected repos, Contents, Issues and PRs only, no Actions/Workflows access) to 02 YOUR SECRET VAULT Store .pem Key (1Password, SOPS, Vault, wired via appPrivateKeyRef) to 03 VM BROKER Mint 1h Token (scoped to 1 target repo, verifies numeric actor ID, hidden from osf-agent) to 04 TARGET REPO Draft PR Only (factory/* branch guard, blocks .github/workflows, human reviews and merges)" width="100%" />
+  <img src="./assets/github-app-setup.webp" alt="Self-hosted Target-Repo GitHub App flow: 01 YOUR GITHUB ACCOUNT Private GitHub App (installed on selected repos, Contents, Issues and PRs only, no Actions/Workflows access) to 02 YOUR SECRET VAULT Store .pem Key (1Password, SOPS, Vault, wired via appPrivateKeyRef) to 03 VM BROKER Mint 1h Token (scoped to 1 target repo, verifies numeric actor ID, hidden from osf-agent) to 04 TARGET REPO Draft PR Only (factory/* branch guard, blocks .github/workflows, human reviews and merges)" width="100%" />
 </p>
 
 > [!NOTE]
@@ -87,7 +87,7 @@ On every target repository (`myorg/my-app`), add a branch ruleset on `main`:
 ## 4. Configure Optional Human Approval Gates
 
 <p align="center">
-  <img src="./assets/approval-flow.png" alt="Human approval gate: JOB 01 PLAN on ubuntu-latest to JOB 02 APPROVE paused in GitHub Environment to JOB 03 EXECUTE on Isolated Linux VM" width="100%" />
+  <img src="./assets/approval-flow.webp" alt="Human approval gate: JOB 01 PLAN on ubuntu-latest to JOB 02 APPROVE paused in GitHub Environment to JOB 03 EXECUTE on Isolated Linux VM" width="100%" />
 </p>
 
 1. In `myorg/my-factory`, open **Settings → Environments → New environment** (for example `production-gate`).
