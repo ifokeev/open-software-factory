@@ -14,6 +14,7 @@ test-cf:
 	cd cloudflare-ingress && npm run typecheck && npm test
 
 test-site:
+	cmp -s scripts/install.sh site/public/install.sh
 	cd site && npm run typecheck && npm run build
 
 tf-validate:
