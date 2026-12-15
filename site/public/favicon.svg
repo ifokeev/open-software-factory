@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Open Software Factory">
+  <rect x="1" y="1" width="62" height="62" rx="12" fill="#111214" stroke="#26282C" stroke-width="1.5" />
+  <path d="M 40 14 H 14 V 50 H 50 V 24" fill="none" stroke="#F4F3EF" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" />
+  <path d="M 32 50 V 32 L 41.5 22.5" fill="none" stroke="#F4F3EF" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" />
+  <rect x="44.2" y="12" width="7.8" height="7.8" fill="#E86A2C" />
+</svg>

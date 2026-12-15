@@ -39,6 +39,22 @@ jobs:
           npm test
           npm run build
 
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Typecheck and build static site Worker
+        working-directory: site
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+
   terraform:
     runs-on: ubuntu-latest
     steps:
