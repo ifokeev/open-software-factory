@@ -119,7 +119,7 @@ Defines one execution VM. The filename stem becomes `<name>`.
 | `slots` | integer (>= 1) | Yes | Concurrent execution slots on this runtime host. |
 | `isolation` | `vm`, `container`, `dedicated-user` | Yes | OS isolation boundary mode. |
 | `runnerLabels` | array of string | Yes | Unique GitHub Actions `runs-on` labels matching this runtime. |
-| `harnesses` | object | Yes | Map of harness names (`codex`, `claude-code`, etc.) to `{command, authMode, sandboxMode, model?}`. |
+| `harnesses` | object | Yes | Map of harness names (`codex`, `claude-code`, `antigravity`, `muse`, `deepseek`, `opencode`, `gemini`, `aider`, `goose`, `amp`, `cline`, `cursor`, `copilot`, or custom profile keys with `adapter`) to harness settings. |
 | `projects` | array of string | Yes | Explicit allowlist of project IDs permitted to execute on this runtime. |
 | `ssh` | object | No | Optional SSH/OrbStack/Lima transport coordinates (`{host?, user?, transport?}`). |
 <!-- END:SCHEMA_TABLE -->

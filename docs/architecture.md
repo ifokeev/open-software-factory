@@ -55,7 +55,7 @@ Here is what happens end-to-end when you trigger an automation via `issue_labele
 1. **You label an issue on GitHub:** You create (or open) an issue in a repo configured in `factory.yaml` and add the label configured on your trigger (for example `autopilot`).
 2. **GitHub posts to your Cloudflare trigger:** GitHub sends an HMAC-signed `issues` webhook (`"action": "labeled"`) to `POST /webhooks/github`. Cloudflare verifies the signature against the secret stored in Cloudflare (`triggers/github.yaml` holds only the route, `provider: github`, `event: issue_labeled`, `label: autopilot`, and the `hmacSecretEnv` name), normalizes it to `issue_labeled`, records the event in **Webhook & Cron Logs**, and dispatches GitHub Actions with only reference pointers (`repository`, `issueNumber`, `actorId`).
 3. **GitHub Actions dispatches the automation:** `factory-dispatch.yml` finds the automation in `automations/*.md` whose `trigger` matches `github` (plus any approval gate if configured) and routes the job to your self-hosted Linux VM runner.
-4. **The Linux VM verifies and codes:** `osf-broker` fetches the real issue title and body directly from the GitHub API using a scoped token, checks your `allowedActorIds` policy, injects those verified details into the agent prompt (`codex` or `claude-code`), and opens a reviewable Draft PR.
+4. **The Linux VM verifies and codes:** `osf-broker` fetches the real issue title and body directly from the GitHub API using a scoped token, checks your `allowedActorIds` policy, injects those verified details into the configured agent prompt (`codex`, `claude-code`, `antigravity`, `muse`, `deepseek`, `opencode`, `gemini`, or any `custom` harness), and opens a reviewable Draft PR.
 
 GitHub's webhook format splits events across an HTTP header (`X-GitHub-Event`) and a JSON `action` field. Cloudflare normalizes those pairs into four OSF `event` names:
 
@@ -84,8 +84,8 @@ Instead of maintaining a long-running backend API, database, and web dashboard:
 
 Skills follow the `skills/<slug>/SKILL.md` convention defined in `osfs/0.1`:
 
-1. At run start, `osf-broker` inspects the cloned target repository for `.agents/skills/<slug>`, `.codex/skills/<slug>`, and `.claude/skills/<slug>`.
-2. Any global skill from the factory repository's `skills/<slug>` is copied **read-only** (`0444` files, `0555` scripts/directories) into an ephemeral `CODEX_HOME/skills/` directory—**unless** a skill with the same `<slug>` exists locally in the target repository, in which case the repo-local skill takes precedence and the global copy is skipped.
+1. At run start, `osf-broker` inspects the cloned target repository for `.agents/skills/<slug>`, `.codex/skills/<slug>`, `.claude/skills/<slug>`, `.gemini/skills/<slug>`, `.opencode/skills/<slug>`, `.muse/skills/<slug>`, `.deepseek/skills/<slug>`, `.cursor/skills/<slug>`, `.goose/skills/<slug>`, and `.cline/skills/<slug>`.
+2. Any global skill from the factory repository's `skills/<slug>` is copied **read-only** (`0444` files, `0555` scripts/directories) into an ephemeral harness skills directory (exposed as `OSF_SKILLS_DIR`, `CODEX_HOME/skills`, or `--add-dir`)—**unless** a skill with the same `<slug>` exists locally in the target repository, in which case the repo-local skill takes precedence and the global copy is skipped.
 3. Operator-side authoring skills under `my-factory/.agents/skills/` (such as `configure-factory`) guide your local assistant when editing factory YAML/Markdown specs and are never staged onto target-repo VM runners.
 4. For subscription-backed Codex runs, `auth.json` is symlinked from `--agent-auth-dir` (for example `/home/osf-agent/.codex/auth.json`) into the ephemeral `CODEX_HOME`, keeping login credentials available while discarding per-run conversation history and skills on cleanup.
 5. For Claude Code runs, `CLAUDE_CONFIG_DIR` points to `--agent-auth-dir` with isolated temporary storage and no write-back of global factory skills.

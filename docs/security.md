@@ -28,7 +28,7 @@ Provisioned Linux VMs separate duties across three non-root OS accounts:
 
 - `osf-admin`: Operator bootstrap account with `sudo` used only during `osf runtime bootstrap`, `status`, and `revoke`.
 - `osf-broker`: Runs `actions/runner` and `osf-run`. Reads `/etc/osf/env` (`0600 osf-broker:osf-broker`) and has passwordless `sudo -n -u osf-agent` restricted to `/usr/local/bin/osf-run --agent-exec`.
-- `osf-agent`: Executes `codex` or `claude-code` inside `/var/lib/osf/work` with no login shell (`/usr/sbin/nologin`) and no read access to `/etc/osf/env`.
+- `osf-agent`: Executes the configured harness CLI (`codex`, `claude-code`, `antigravity`, `muse`, `deepseek`, `opencode`, etc.) inside `/var/lib/osf/work` with no login shell (`/usr/sbin/nologin`) and no read access to `/etc/osf/env`.
 
 Before launching any harness, `osf-run` enforces `/etc/osf/runner-policy.yaml` (`0644 root:root`):
 
@@ -87,7 +87,7 @@ Terraform `cloud-init` templates (`osf-linux-vm` and `osf-headscale`) contain ze
 
 | Test | What It Audits |
 | --- | --- |
-| `TestSecurity_SecretExfiltrationDrill` | Confirms `codex` and `claude-code` cannot see `OP_*`, `SOPS_*`, `AWS_*`, or App keys, and attempts to echo plaintext/base64/URL-encoded secrets are scrubbed and `inject: file` paths shredded. |
+| `TestSecurity_SecretExfiltrationDrill` | Confirms all 14 harness adapters (`codex`, `claude-code`, `antigravity`, `muse`, `deepseek`, `opencode`, `gemini`, `aider`, `goose`, `amp`, `cline`, `cursor`, `copilot`, `custom`) cannot see `OP_*`, `SOPS_*`, `AWS_*`, or App keys, and attempts to echo plaintext/base64/URL-encoded secrets are scrubbed and `inject: file` paths shredded. |
 | `TestSecurity_CompromisedCloudflareForgedDispatch` | Confirms unauthorized `actorId` or `repo` dispatches are rejected by `ResolveDispatch` and `VerifyRun`. |
 | `TestSecurity_ExternalForkAndSkillIsolation` | Confirms external fork PR reviews are rejected by `VerifyEvent`, global skills are staged read-only (`0444`), and repo-local skills override matching global slugs. |
 | `TestSecurity_WorkflowFileAndProtectedBranchGuards` | Confirms `.github/workflows/**` edits (including mixed-case `.GitHub/Workflows/`) and pushes outside `factory/*` fail hard. |

@@ -466,12 +466,23 @@ func ValidateTreeInvariants(tree *FactoryTree) error {
 		}
 	}
 
-	// Validate runtimes -> projects allowlist.
+	// Validate runtimes -> projects allowlist & harness adapters.
 	for _, rtName := range SortedKeys(tree.Runtimes) {
 		rt := tree.Runtimes[rtName]
 		for _, projID := range rt.Projects {
 			if _, ok := tree.Factory.Projects[projID]; !ok {
 				return fmt.Errorf("runtime %q references unknown project %q", rtName, projID)
+			}
+		}
+		for _, hName := range SortedKeys(rt.Harnesses) {
+			hCfg := rt.Harnesses[hName]
+			canonical, ok := CanonicalHarnessAdapter(hCfg.EffectiveAdapter(hName))
+			if !ok {
+				return fmt.Errorf("runtime %q harness %q has unsupported adapter %q (supported: %s; or set adapter: custom)",
+					rtName, hName, hCfg.EffectiveAdapter(hName), strings.Join(SupportedHarnessAdapters(), ", "))
+			}
+			if hCfg.PromptMode != "" && canonical != "custom" {
+				return fmt.Errorf("runtime %q harness %q cannot set promptMode unless adapter resolves to 'custom'", rtName, hName)
 			}
 		}
 	}

@@ -72,7 +72,7 @@
     },
     "harnesses": {
       "type": "object",
-      "description": "Map of harness names (`codex`, `claude-code`, etc.) to `{command, authMode, sandboxMode, model?}`.",
+      "description": "Map of harness names (`codex`, `claude-code`, `antigravity`, `muse`, `deepseek`, `opencode`, `gemini`, `aider`, `goose`, `amp`, `cline`, `cursor`, `copilot`, or custom profile keys with `adapter`) to harness settings.",
       "minProperties": 1,
       "propertyNames": {
         "type": "string",
@@ -136,11 +136,47 @@
         "^x-": {}
       },
       "properties": {
+        "adapter": {
+          "type": "string",
+          "description": "Optional built-in adapter ID (defaults to the harness map key). Use `custom` for any other CLI.",
+          "enum": [
+            "codex",
+            "claude-code",
+            "claude",
+            "antigravity",
+            "agy",
+            "muse",
+            "muse-code",
+            "deepseek",
+            "dsh",
+            "deepseek-harness",
+            "opencode",
+            "open-code",
+            "gemini",
+            "gemini-cli",
+            "aider",
+            "goose",
+            "goose-cli",
+            "amp",
+            "ampcode",
+            "cline",
+            "cline-cli",
+            "cursor",
+            "cursor-agent",
+            "copilot",
+            "copilot-cli",
+            "github-copilot",
+            "custom",
+            "generic"
+          ]
+        },
         "command": {
-          "$ref": "#/$defs/nonEmptyString"
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Executable name or absolute path to invoke (e.g. `codex`, `claude`, `agy`, `muse`, `dsh`, `opencode`)."
         },
         "authMode": {
           "type": "string",
+          "description": "Credential model expected by this harness (`subscription` or `api-key`).",
           "enum": [
             "subscription",
             "api-key"
@@ -148,6 +184,7 @@
         },
         "sandboxMode": {
           "type": "string",
+          "description": "Mapped permission/sandbox level passed to the harness (`read-only`, `workspace-write`, `danger-full-access`).",
           "enum": [
             "read-only",
             "workspace-write",
@@ -155,7 +192,23 @@
           ]
         },
         "model": {
-          "$ref": "#/$defs/nonEmptyString"
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Optional default model ID or `provider/model` passed to the harness CLI."
+        },
+        "args": {
+          "type": "array",
+          "description": "Optional extra CLI arguments appended to built-in adapters, or the argv template for `custom` (supports `{{prompt}}`, `{{workdir}}`, `{{model}}`, `{{skillsDir}}`, `{{sandboxMode}}`, `{{summaryFile}}`).",
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "promptMode": {
+          "type": "string",
+          "description": "How the `custom` adapter passes the prompt when `{{prompt}}` is not in `args` (`stdin` default, or `arg`).",
+          "enum": [
+            "stdin",
+            "arg"
+          ]
         }
       }
     }

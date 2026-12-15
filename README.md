@@ -6,7 +6,7 @@
 
 `osfs/0.1` · Go 1.24+ · Cloudflare Workers (`cf` CLI) · Terraform / OpenTofu
 
-A declarative, Git-native control plane for running subscription-backed coding CLIs (`codex`, `claude-code`) inside isolated Linux VMs—orchestrated by GitHub Actions and triggered by a thin Cloudflare Worker.
+A declarative, Git-native control plane for running subscription-backed and self-hosted coding CLIs (`codex`, `claude-code`, `antigravity`, `muse`, `deepseek`, `opencode`, `gemini`, `aider`, `goose`, `amp`, `cline`, `cursor`, `copilot`, or `custom`) inside isolated Linux VMs—orchestrated by GitHub Actions and triggered by a thin Cloudflare Worker.
 
 ## Why Open Software Factory
 
@@ -24,7 +24,7 @@ Your private factory repository is the single source of truth. Signed commits to
 
 ## Highlights
 
-- **Subscription-backed CLI runners:** Run `codex` or `claude-code` on your own local (OrbStack/Lima) or remote Linux VMs using isolated CLI subscriptions instead of paying per-token API markups.
+- **Multi-agent CLI runners (`13` built-in + `custom`):** Run `codex`, `claude-code`, `antigravity`, `muse`, `deepseek`, `opencode`, `gemini`, `aider`, `goose`, `amp`, `cline`, `cursor`, `copilot`, or any `custom` coding CLI on your own local (OrbStack/Lima) or remote Linux VMs using isolated subscriptions instead of paying per-token API markups.
 - **Three-user VM isolation:** A privileged `osf-broker` fetches secrets, clones the target repo, and drops privileges via `sudo -n -u osf-agent` so the coding agent never sees master vault tokens or GitHub App keys.
 - **Git-native `osfs/0.1` spec:** Declare projects, `secrets/` providers, Cloudflare `triggers/` (webhooks & UTC crons), runtimes, markdown automations, and global `SKILL.md` bundles in one signed repository with JSON Schema validation.
 - **Zero-knowledge Cloudflare ingress + dashboard:** One Worker and one SQLite Durable Object (`IngressGuardDO`) verify GitHub or generic HMAC/Bearer webhooks (`POST /webhooks/<name>`), enforce allowlists and rate limits, deduplicate deliveries, run 1-minute UTC crons, dispatch reference-only inputs, and serve a read-only Cloudflare Access dashboard with filterable **Webhook & Cron Logs**.
@@ -132,6 +132,7 @@ Full guides and schemas live in [docs/](./docs/README.md):
 | **Concepts** | [Architecture](./docs/architecture.md) | Visual webhook flow, Worker-to-Runner lifecycle, Webhook & Cron Logs, and skills precedence |
 | **Concepts** | [Security Model](./docs/security.md) | Visual secret-boundary map, `secrets/` validation, `/etc/osf/runner-policy.yaml`, and adversarial tests |
 | **How-to** | [GitHub Control Plane Setup](./docs/github-setup.md) | Private repo hardening, Target-Repo GitHub App, branch rulesets, and Environments |
+| **How-to** | [Coding Agent Harnesses](./docs/harnesses.md) | Configure built-in harnesses (`codex`, `claude-code`, `antigravity`, `muse`, `deepseek`, `opencode`, `gemini`, etc.) and `custom` CLIs |
 | **How-to** | [Runtimes & VM Provisioning](./docs/runtimes.md) | Local (OrbStack/Lima) and remote VPS setup, `osf runtime bootstrap|status|revoke` |
 | **How-to** | [Secrets Configuration](./docs/secrets.md) | Configure `secrets/*.yaml` backends (1Password, SOPS, Vault, etc.) and `factory.yaml` URIs |
 | **How-to** | [Cloudflare Ingress Setup](./docs/cloudflare-setup.md) | Deploying `cloudflare-ingress/` with `cf` CLI, secrets, webhooks, and CI sync |

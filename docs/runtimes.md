@@ -54,7 +54,7 @@ orb -m local bash -c 'curl -fsSL https://raw.githubusercontent.com/ifokeev/open-
 limactl start --name=local infra/terraform/examples/local-vm/lima.yaml.example
 ```
 
-Ensure `codex`, `git`, and the GitHub `actions/runner` tarball under `/opt/actions-runner` are installed on the VM before commissioning.
+Ensure `git`, the GitHub `actions/runner` tarball under `/opt/actions-runner`, and whichever coding CLI binaries you declare in `runtimes/<name>.yaml` (`codex`, `claude`, `agy`, `muse`, `dsh`, `opencode`, etc. — see [Coding Agent Harnesses](./harnesses.md)) are installed on the VM before commissioning.
 
 ## Option B: Remote VPS (Terraform / OpenTofu)
 
@@ -99,7 +99,7 @@ osf runtime bootstrap hetzner-eu-1 \
   --runner-token-env RUNNER_REG_TOKEN
 ```
 
-If this is your first time authenticating `codex` under `osf-agent`, pass `--skip-codex-login` during initial bootstrap and then authenticate once with `osf runtime bootstrap <name> --reauth`.
+If this is your first time authenticating subscription CLIs under `osf-agent`, pass `--skip-harness-auth` during initial bootstrap and then authenticate once with `osf runtime bootstrap <name> --reauth` (or log in interactively under `sudo -u osf-agent` for CLIs like `agy`, `claude`, `muse`, or `opencode`).
 
 > [!NOTE]
 > Use `--dry-run` with `osf runtime bootstrap` to inspect the exact policy SHA-256 and provisioning steps before touching the target VM.
@@ -114,7 +114,7 @@ Whenever you edit `factory.yaml`, `runtimes/*.yaml`, `automations/*.md`, or `ski
 osf runtime status local --factory-dir ./my-factory
 ```
 
-This reports whether `specSha256` on the host matches your local Git tree, along with `osf-runner.service` status (`active`/`inactive`) and `codex login status` under `osf-agent`.
+This reports whether `specSha256` on the host matches your local Git tree, along with `osf-runner.service` status (`active`/`inactive`) and auth checks for configured harnesses under `osf-agent`.
 
 ### Re-authenticate a CLI subscription
 
@@ -152,4 +152,4 @@ Pass `--host` or set `ssh.transport` explicitly in `runtimes/<name>.yaml` to ove
 
 ### `Policy in sync: false` after merging changes
 
-Run `osf runtime bootstrap <name> --factory-dir ./my-factory --skip-codex-login` to push the updated `/etc/osf/runner-policy.yaml` and synchronize `specSha256`.
+Run `osf runtime bootstrap <name> --factory-dir ./my-factory --skip-harness-auth` to push the updated `/etc/osf/runner-policy.yaml` and synchronize `specSha256`.

@@ -128,7 +128,7 @@ Remember: `auth.secretBinding` names a secret configured in Cloudflare Worker se
 
 ## 4. `runtimes/<name>.yaml`
 
-Defines a local or remote execution host. Required keys: `location`, `os`, `arch`, `slots`, `isolation`, `runnerLabels`, `harnesses`, `projects`.
+Defines a local or remote execution host. Built-in harness keys include `codex`, `claude-code`, `antigravity` (`agy`), `muse`, `deepseek` (`dsh`), `opencode`, `gemini`, `aider`, `goose`, `amp`, `cline`, `cursor`, `copilot`, or any custom profile name paired with `adapter:` (use `adapter: custom` + `args` + optional `promptMode` for arbitrary CLIs). Required keys: `location`, `os`, `arch`, `slots`, `isolation`, `runnerLabels`, `harnesses`, `projects`.
 
 <!-- osf-schema: runtime -->
 ```yaml
@@ -145,6 +145,9 @@ harnesses:
     authMode: subscription                    # "subscription" | "api-key"
     sandboxMode: workspace-write              # "read-only" | "workspace-write" | "danger-full-access"
     # model: "o3"                             # Optional
+    # adapter: "codex"                        # Optional override; built-in or "custom"
+    # args: []                                # Extra args or argv template for "custom"
+    # promptMode: stdin                       # "stdin" | "arg" (only when adapter is "custom")
 projects: ["my-app"]                          # Explicit allowlist of project IDs
 ssh:                                          # Optional
   host: "osf-vm"
@@ -191,7 +194,7 @@ Cross-file invariants enforced by `osf validate`:
 Target-repo global skill bundle:
 - Directory slug `<slug>` **must** equal frontmatter `name`.
 - Both frontmatter `name` and `description` plus the Markdown body must be non-empty.
-- Repo-local `.agents/skills/<slug>` (or `.codex/skills/`, `.claude/skills/`) in the target repo wins automatically on slug collision.
+- Repo-local `.agents/skills/<slug>` (or `.codex/skills/`, `.claude/skills/`, `.gemini/skills/`, `.opencode/skills/`, `.muse/skills/`, `.deepseek/skills/`, `.cursor/skills/`, `.goose/skills/`, `.cline/skills/`) in the target repo wins automatically on slug collision.
 
 ---
 

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ifokeev/open-software-factory/internal/policy"
 	"github.com/ifokeev/open-software-factory/internal/secrets"
 )
 
@@ -36,6 +35,7 @@ func BuildExecArgs(req RunRequest, summaryFile string) []string {
 	if req.Model != "" {
 		args = append(args, "-m", req.Model)
 	}
+	args = append(args, req.ExtraArgs...)
 	args = append(args, "-")
 	return args
 }
@@ -81,12 +81,11 @@ func (c *CodexAdapter) Run(ctx context.Context, req RunRequest) (*RunResult, err
 		}, nil
 	}
 
-	extraEnv := make(map[string]string, len(req.Env)+1)
-	for k, v := range req.Env {
-		extraEnv[k] = v
+	extraEnv := map[string]string{
+		"CODEX_HOME":     codexHome,
+		"OSF_SKILLS_DIR": filepath.Join(codexHome, "skills"),
 	}
-	extraEnv["CODEX_HOME"] = codexHome
-	childEnv := policy.ScrubMasterEnv(os.Environ(), extraEnv)
+	childEnv := prepareChildEnv(os.Environ(), req.Env, extraEnv, req.AgentUser)
 
 	runCtx, cancel := context.WithTimeout(ctx, req.Timeout)
 	defer cancel()

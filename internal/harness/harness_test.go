@@ -26,9 +26,20 @@ func TestStageSkillsPrecedenceAndReadOnly(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(globalSkills, "deploy"), 0o755)
 	_ = os.WriteFile(filepath.Join(globalSkills, "deploy", "SKILL.md"), []byte("global deploy"), 0o644)
 
-	// Repo-local override in targetRepo/.agents/skills/deploy
-	_ = os.MkdirAll(filepath.Join(targetRepo, ".agents", "skills", "deploy"), 0o755)
-	_ = os.WriteFile(filepath.Join(targetRepo, ".agents", "skills", "deploy", "SKILL.md"), []byte("repo local deploy"), 0o644)
+	for _, rel := range []string{
+		".agents/skills/deploy",
+		".gemini/skills/gem-skill",
+		".opencode/skills/oc-skill",
+		".muse/skills/muse-skill",
+		".deepseek/skills/ds-skill",
+	} {
+		_ = os.MkdirAll(filepath.Join(targetRepo, rel), 0o755)
+		_ = os.WriteFile(filepath.Join(targetRepo, rel, "SKILL.md"), []byte("repo local"), 0o644)
+	}
+	for _, slug := range []string{"gem-skill", "oc-skill", "muse-skill", "ds-skill"} {
+		_ = os.MkdirAll(filepath.Join(globalSkills, slug), 0o755)
+		_ = os.WriteFile(filepath.Join(globalSkills, slug, "SKILL.md"), []byte("global "+slug), 0o644)
+	}
 
 	// Persistent subscription auth.json
 	_ = os.MkdirAll(agentAuth, 0o755)
@@ -43,8 +54,8 @@ func TestStageSkillsPrecedenceAndReadOnly(t *testing.T) {
 	if !slices.Equal(staged.StagedGlobal, []string{"pr-hygiene"}) {
 		t.Fatalf("expected only pr-hygiene staged, got %v", staged.StagedGlobal)
 	}
-	if !slices.Equal(staged.SkippedLocal, []string{"deploy"}) {
-		t.Fatalf("expected deploy skipped for repo-local override, got %v", staged.SkippedLocal)
+	if !slices.Equal(staged.SkippedLocal, []string{"deploy", "ds-skill", "gem-skill", "muse-skill", "oc-skill"}) {
+		t.Fatalf("expected deploy/ds-skill/gem-skill/muse-skill/oc-skill skipped for repo-local override, got %v", staged.SkippedLocal)
 	}
 
 	// Verify global deploy was NOT copied into CODEX_HOME/skills/deploy.
@@ -203,5 +214,255 @@ echo "PROMPT=$prompt"
 	}
 	if !strings.Contains(res.Summary, "PERM=acceptEdits") {
 		t.Fatalf("expected redacted summary populated, got: %q", res.Summary)
+	}
+}
+
+func TestAllBuiltinAdaptersArgsDryRunAndExec(t *testing.T) {
+	cases := []struct {
+		name           string
+		canonical      string
+		model          string
+		sandboxMode    string
+		extraArgs      []string
+		wantDrySubstrs []string
+	}{
+		{
+			name:           "antigravity",
+			canonical:      "antigravity",
+			model:          "gemini-3.1-pro",
+			sandboxMode:    "workspace-write",
+			extraArgs:      []string{"--effort", "high"},
+			wantDrySubstrs: []string{"agy", "-p", "<prompt>", "--mode", "accept-edits", "--sandbox", "--model", "gemini-3.1-pro", "--effort", "high"},
+		},
+		{
+			name:           "agy",
+			canonical:      "antigravity",
+			sandboxMode:    "danger-full-access",
+			wantDrySubstrs: []string{"agy", "--dangerously-skip-permissions"},
+		},
+		{
+			name:           "muse",
+			canonical:      "muse",
+			model:          "muse-spark-1.2",
+			sandboxMode:    "danger-full-access",
+			wantDrySubstrs: []string{"muse", "exec", "-p", "--yolo", "--model", "muse-spark-1.2", "<prompt>"},
+		},
+		{
+			name:           "deepseek",
+			canonical:      "deepseek",
+			model:          "deepseek-coder",
+			sandboxMode:    "workspace-write",
+			wantDrySubstrs: []string{"dsh", "--profile", "headless", "--model", "deepseek-coder", "-"},
+		},
+		{
+			name:           "opencode",
+			canonical:      "opencode",
+			model:          "deepseek/deepseek-reasoner",
+			sandboxMode:    "workspace-write",
+			wantDrySubstrs: []string{"opencode", "run", "--auto", "--model", "deepseek/deepseek-reasoner", "<prompt>"},
+		},
+		{
+			name:           "gemini",
+			canonical:      "gemini",
+			sandboxMode:    "read-only",
+			wantDrySubstrs: []string{"gemini", "--approval-mode", "plan", "--output-format", "text", "-p", "<prompt>"},
+		},
+		{
+			name:           "aider",
+			canonical:      "aider",
+			sandboxMode:    "read-only",
+			wantDrySubstrs: []string{"aider", "--yes-always", "--no-auto-commits", "--dry-run", "--message", "<prompt>"},
+		},
+		{
+			name:           "goose",
+			canonical:      "goose",
+			sandboxMode:    "workspace-write",
+			wantDrySubstrs: []string{"goose", "run", "--no-session", "--text", "<prompt>"},
+		},
+		{
+			name:           "amp",
+			canonical:      "amp",
+			sandboxMode:    "danger-full-access",
+			wantDrySubstrs: []string{"amp", "--dangerously-allow-all", "-x", "<prompt>"},
+		},
+		{
+			name:           "cline",
+			canonical:      "cline",
+			sandboxMode:    "read-only",
+			wantDrySubstrs: []string{"cline", "--plan", "<prompt>"},
+		},
+		{
+			name:           "cursor",
+			canonical:      "cursor",
+			sandboxMode:    "danger-full-access",
+			wantDrySubstrs: []string{"agent", "-p", "--output-format", "text", "--force", "<prompt>"},
+		},
+		{
+			name:           "copilot",
+			canonical:      "copilot",
+			sandboxMode:    "workspace-write",
+			wantDrySubstrs: []string{"copilot", "--allow-all-tools", "-p", "<prompt>"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "ops_must_be_scrubbed")
+
+			root := t.TempDir()
+			workdir := filepath.Join(root, "repo")
+			globalSkills := filepath.Join(root, "skills")
+			_ = os.MkdirAll(workdir, 0o755)
+			_ = os.MkdirAll(filepath.Join(globalSkills, "pr-hygiene"), 0o755)
+			_ = os.WriteFile(filepath.Join(globalSkills, "pr-hygiene", "SKILL.md"), []byte("---\nname: pr-hygiene\ndescription: d\n---\nbody\n"), 0o644)
+
+			var out bytes.Buffer
+			adapter, err := NewAdapter(tc.name, &out)
+			if err != nil {
+				t.Fatalf("NewAdapter(%q): %v", tc.name, err)
+			}
+			if adapter.Name() != tc.canonical {
+				t.Fatalf("adapter.Name() = %q, want %q", adapter.Name(), tc.canonical)
+			}
+
+			dryRes, err := adapter.Run(context.Background(), RunRequest{
+				Model:            tc.model,
+				SandboxMode:      tc.sandboxMode,
+				Workdir:          workdir,
+				FactorySkillsDir: globalSkills,
+				Prompt:           "Fix bug #12",
+				ExtraArgs:        tc.extraArgs,
+				DryRun:           true,
+			})
+			if err != nil {
+				t.Fatalf("dry-run failed: %v", err)
+			}
+			for _, sub := range tc.wantDrySubstrs {
+				if !strings.Contains(dryRes.Summary, sub) {
+					t.Fatalf("dry-run summary missing %q: %s", sub, dryRes.Summary)
+				}
+			}
+
+			secretVal := "secret-token-" + tc.canonical
+			mockBin := filepath.Join(root, tc.canonical)
+			mockScript := `#!/bin/sh
+set -eu
+stdin_data=""
+if [ ! -t 0 ]; then
+  stdin_data=$(cat || true)
+fi
+echo "ARGS=$*"
+echo "STDIN=$stdin_data"
+echo "OP=${OP_SERVICE_ACCOUNT_TOKEN:-}"
+echo "SKILLS_EXISTS=$(test -d "$OSF_SKILLS_DIR/pr-hygiene" && echo yes || echo no)"
+echo "SECRET=$TEST_SECRET"
+`
+			if err := os.WriteFile(mockBin, []byte(mockScript), 0o755); err != nil {
+				t.Fatalf("write mock CLI: %v", err)
+			}
+
+			execRes, err := adapter.Run(context.Background(), RunRequest{
+				Command:          mockBin,
+				Model:            tc.model,
+				SandboxMode:      tc.sandboxMode,
+				Workdir:          workdir,
+				FactorySkillsDir: globalSkills,
+				Prompt:           "Fix bug #12",
+				ExtraArgs:        tc.extraArgs,
+				Timeout:          10 * time.Second,
+				Env:              map[string]string{"TEST_SECRET": secretVal},
+				SecretsByKey:     map[string]string{"TEST_SECRET": secretVal},
+			})
+			if err != nil {
+				t.Fatalf("mock exec failed: %v\noutput:\n%s", err, out.String())
+			}
+			logged := out.String()
+			if !strings.Contains(logged, "Fix bug #12") {
+				t.Fatalf("expected prompt delivered to %s, got:\n%s", tc.name, logged)
+			}
+			if !strings.Contains(logged, "OP=\n") {
+				t.Fatalf("expected master env scrubbed, got:\n%s", logged)
+			}
+			if !strings.Contains(logged, "SKILLS_EXISTS=yes") {
+				t.Fatalf("expected OSF_SKILLS_DIR populated, got:\n%s", logged)
+			}
+			if strings.Contains(logged, secretVal) || !strings.Contains(logged, "SECRET=[REDACTED:TEST_SECRET]") {
+				t.Fatalf("expected secret redacted, got:\n%s", logged)
+			}
+			if execRes.ExitCode != 0 {
+				t.Fatalf("expected exit 0, got %d", execRes.ExitCode)
+			}
+		})
+	}
+}
+
+func TestCustomAdapterAndPrepareChildEnv(t *testing.T) {
+	root := t.TempDir()
+	workdir := filepath.Join(root, "repo")
+	_ = os.MkdirAll(workdir, 0o755)
+
+	mockCustom := filepath.Join(root, "my-cli")
+	script := `#!/bin/sh
+set -eu
+summary=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) summary="$2"; shift 2 ;;
+    *) printf 'ARG=%s\n' "$1"; shift ;;
+  esac
+done
+if [ -n "$summary" ]; then
+  echo "custom summary file output" > "$summary"
+fi
+`
+	if err := os.WriteFile(mockCustom, []byte(script), 0o755); err != nil {
+		t.Fatalf("write mock custom cli: %v", err)
+	}
+
+	var out bytes.Buffer
+	adapter, err := NewAdapter("custom", &out)
+	if err != nil {
+		t.Fatalf("NewAdapter(custom): %v", err)
+	}
+	res, err := adapter.Run(context.Background(), RunRequest{
+		Command:     mockCustom,
+		Model:       "custom-model-v1",
+		SandboxMode: "workspace-write",
+		Workdir:     workdir,
+		Prompt:      "Ship test coverage",
+		ExtraArgs:   []string{"run", "--cwd", "{{workdir}}", "--model", "{{model}}", "--out", "{{summaryFile}}", "--prompt", "{{prompt}}"},
+		Timeout:     10 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("CustomAdapter.Run failed: %v", err)
+	}
+	if res.Summary != "custom summary file output" {
+		t.Fatalf("expected summary from {{summaryFile}}, got %q", res.Summary)
+	}
+	logged := out.String()
+	for _, want := range []string{"ARG=custom-model-v1", "ARG=" + workdir, "ARG=Ship test coverage"} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("missing expanded arg %q in output:\n%s", want, logged)
+		}
+	}
+
+	// Verify promptMode: arg appends prompt when {{prompt}} is absent from ExtraArgs.
+	args, stdinPrompt, _ := BuildCustomArgs(RunRequest{
+		PromptMode: "arg",
+		ExtraArgs:  []string{"--fast"},
+	}, "/tmp/skills", "/tmp/sum.md", "Do thing")
+	if stdinPrompt != "" || !slices.Equal(args, []string{"--fast", "Do thing"}) {
+		t.Fatalf("unexpected BuildCustomArgs(arg): args=%v stdin=%q", args, stdinPrompt)
+	}
+
+	// Verify prepareChildEnv sets HOME for privilege-dropped AgentUser and scrubs OP_*.
+	childEnv := prepareChildEnv([]string{"HOME=/home/osf-broker", "OP_SERVICE_ACCOUNT_TOKEN=secret"}, nil, nil, "osf-agent")
+	if !slices.Contains(childEnv, "HOME=/home/osf-agent") {
+		t.Fatalf("expected HOME=/home/osf-agent in childEnv, got %v", childEnv)
+	}
+	for _, kv := range childEnv {
+		if strings.HasPrefix(kv, "OP_") {
+			t.Fatalf("master env leaked: %s", kv)
+		}
 	}
 }

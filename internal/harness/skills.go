@@ -37,9 +37,9 @@ func (s *StagedSkills) Cleanup() {
 	_ = os.RemoveAll(s.CodexHome)
 }
 
-// StageSkills creates an isolated CODEX_HOME, symlinks auth.json from agentAuthDir if present,
-// and copies global skills/<slug> read-only unless overridden by targetRepoDir's
-// `.agents/skills/<slug>` or `.codex/skills/<slug>` (enforcing repo-local > global precedence).
+// StageSkills creates an isolated harness home, symlinks auth.json from agentAuthDir if present,
+// and copies global skills/<slug> read-only unless overridden by repo-local skills directories
+// (enforcing repo-local > global precedence).
 func StageSkills(factorySkillsDir, targetRepoDir, codexHomeDir, agentAuthDir string) (*StagedSkills, error) {
 	if err := os.MkdirAll(codexHomeDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create CODEX_HOME %s: %w", codexHomeDir, err)
@@ -104,7 +104,18 @@ func detectRepoLocalSkills(targetRepoDir string) map[string]struct{} {
 	if targetRepoDir == "" {
 		return found
 	}
-	for _, rel := range []string{".agents/skills", ".codex/skills", ".claude/skills"} {
+	for _, rel := range []string{
+		".agents/skills",
+		".codex/skills",
+		".claude/skills",
+		".gemini/skills",
+		".opencode/skills",
+		".muse/skills",
+		".deepseek/skills",
+		".cursor/skills",
+		".goose/skills",
+		".cline/skills",
+	} {
 		dir := filepath.Join(targetRepoDir, rel)
 		entries, err := os.ReadDir(dir)
 		if err != nil {

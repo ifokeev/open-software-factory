@@ -99,7 +99,7 @@ func runBroker(args []string) error {
 	workdir := fs.String("workdir", "", "Target repository working directory (auto-cloned when --clone-and-pr is set)")
 	policyFile := fs.String("policy-file", "", "Path to immutable runner-policy.yaml (auto-checked at /etc/osf/runner-policy.yaml when present)")
 	agentUser := fs.String("agent-user", "", "Unprivileged OS user to drop privileges to (e.g. osf-agent)")
-	agentAuthDir := fs.String("agent-auth-dir", "", "Directory holding persistent isolated .codex/auth.json")
+	agentAuthDir := fs.String("agent-auth-dir", "", "Directory holding persistent isolated harness auth files (e.g. .codex/auth.json)")
 	promptFile := fs.String("prompt-file", "", "Optional file appending extra verified issue/event context to the automation prompt")
 	githubAPIURL := fs.String("github-api-url", githubapp.DefaultAPIBaseURL, "GitHub REST API base URL")
 	githubGitURL := fs.String("github-git-url", "https://github.com", "GitHub Git base URL")
@@ -107,7 +107,7 @@ func runBroker(args []string) error {
 	verifyCommitSig := fs.Bool("verify-commit-sig", false, "Verify git commit signature on --factory-dir HEAD before running")
 	allowedSignersFile := fs.String("allowed-signers-file", "", "Optional SSH allowedSignersFile for git verify-commit")
 	stepSummaryFile := fs.String("step-summary-file", os.Getenv("GITHUB_STEP_SUMMARY"), "Path to write Markdown run summary")
-	dryRun := fs.Bool("dry-run", false, "Validate spec, check policy, and print execution plan without launching codex")
+	dryRun := fs.Bool("dry-run", false, "Validate spec, check policy, and print execution plan without launching coding CLI")
 	showVersion := fs.Bool("version", false, "Print version")
 
 	if err := fs.Parse(args); err != nil {
@@ -336,11 +336,14 @@ func runBroker(args []string) error {
 	}
 
 	req := harness.RunRequest{
+		Adapter:          hCfg.EffectiveAdapter(plan.Harness),
 		Command:          hCfg.Command,
 		Model:            hCfg.Model,
 		SandboxMode:      hCfg.SandboxMode,
 		Workdir:          wd,
 		Prompt:           promptBuilder.String(),
+		ExtraArgs:        hCfg.Args,
+		PromptMode:       hCfg.PromptMode,
 		Timeout:          timeout,
 		Env:              resolved.Env,
 		SecretsByKey:     resolved.ByKey,
@@ -350,7 +353,7 @@ func runBroker(args []string) error {
 		DryRun:           *dryRun,
 	}
 
-	adapter, err := harness.NewAdapter(plan.Harness, os.Stdout)
+	adapter, err := harness.NewAdapter(hCfg.EffectiveAdapter(plan.Harness), os.Stdout)
 	if err != nil {
 		return err
 	}

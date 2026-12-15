@@ -495,6 +495,114 @@ Triage Sentry issue and open Draft PR.
 	}
 }
 
+func TestValidateMultiHarnessAndCustomAdapters(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "factory.yaml"), []byte(`schemaVersion: "osfs/0.1"
+name: multi-agent-factory
+github:
+  allowedActorIds: [42]
+  branchPrefix: "factory/"
+  draftPrOnly: true
+projects:
+  app:
+    repo: "myorg/app"
+    defaultRuntime: multi
+defaults:
+  harness: antigravity
+  timeout: 30m
+  maxConcurrentRuns: 1
+`), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "secrets"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "secrets/env.yaml"), []byte("type: env\nprefix: \"OSF_\"\n"), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "runtimes"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "runtimes/multi.yaml"), []byte(`location: local
+os: linux
+arch: arm64
+slots: 2
+isolation: vm
+runnerLabels: ["self-hosted", "osf", "multi"]
+harnesses:
+  antigravity:
+    command: "agy"
+    authMode: subscription
+    sandboxMode: workspace-write
+  muse:
+    command: "muse"
+    authMode: subscription
+    sandboxMode: workspace-write
+  deepseek:
+    command: "dsh"
+    authMode: api-key
+    sandboxMode: workspace-write
+  opencode-deepseek:
+    adapter: opencode
+    command: "opencode"
+    authMode: api-key
+    sandboxMode: workspace-write
+    model: "deepseek/deepseek-reasoner"
+  custom-cli:
+    adapter: custom
+    command: "/usr/local/bin/my-agent"
+    authMode: subscription
+    sandboxMode: workspace-write
+    args: ["--cwd", "{{workdir}}", "--prompt", "{{prompt}}"]
+    promptMode: arg
+projects: [app]
+`), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "automations"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "automations/fix.md"), []byte(`---
+project: app
+runtime: multi
+harness: opencode-deepseek
+concurrency: queue
+triggers:
+  - manual
+---
+Fix bugs using opencode-deepseek.
+`), 0o644)
+
+	tree, err := ValidateDir(dir)
+	if err != nil {
+		t.Fatalf("expected valid multi-harness tree, got: %v", err)
+	}
+	man, err := CompileManifest(tree)
+	if err != nil {
+		t.Fatalf("CompileManifest: %v", err)
+	}
+	if len(man.Runtimes) != 1 || len(man.Runtimes[0].Harnesses) != 5 {
+		t.Fatalf("expected 5 compiled runtime harnesses, got: %+v", man.Runtimes)
+	}
+
+	// Unknown adapter without adapter: custom must fail validation.
+	badRT := filepath.Join(dir, "runtimes/multi.yaml")
+	_ = os.WriteFile(badRT, []byte(`location: local
+os: linux
+arch: arm64
+slots: 1
+isolation: vm
+runnerLabels: ["self-hosted"]
+harnesses:
+  unknown-agent:
+    command: "unknown-cli"
+    authMode: subscription
+    sandboxMode: workspace-write
+projects: [app]
+`), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "automations/fix.md"), []byte(`---
+project: app
+runtime: multi
+harness: unknown-agent
+concurrency: queue
+triggers:
+  - manual
+---
+Try unknown harness.
+`), 0o644)
+	if _, err := ValidateDir(dir); err == nil {
+		t.Fatal("expected unsupported harness without adapter: custom to fail validation")
+	}
+}
+
 func mustRead(t *testing.T, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p)

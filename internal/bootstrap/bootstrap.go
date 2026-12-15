@@ -3,8 +3,10 @@ package bootstrap
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/ifokeev/open-software-factory/internal/harness"
 	"github.com/ifokeev/open-software-factory/internal/policy"
 	"github.com/ifokeev/open-software-factory/internal/spec"
 )
@@ -20,6 +22,7 @@ type BootstrapOptions struct {
 	OnePasswordServiceToken string
 	RunnerRegToken          string
 	SkipCodexLogin          bool
+	SkipHarnessAuth         bool
 	Reauth                  bool
 	DryRun                  bool
 }
@@ -31,6 +34,17 @@ type BootstrapResult struct {
 	PolicySHA256 string
 	Steps        []string
 	ChecksPassed []string
+}
+
+func requiredRuntimeCommands(rt spec.Runtime) []string {
+	cmds := []string{"osf-run", "git"}
+	for _, hName := range spec.SortedKeys(rt.Harnesses) {
+		cmd := strings.TrimSpace(rt.Harnesses[hName].Command)
+		if cmd != "" && !slices.Contains(cmds, cmd) {
+			cmds = append(cmds, cmd)
+		}
+	}
+	return cmds
 }
 
 // Bootstrap commissions a hardened Linux VM into an active isolated OSF runtime.
@@ -49,16 +63,17 @@ func Bootstrap(ctx context.Context, tree *spec.FactoryTree, tr Transport, opts B
 		return nil, err
 	}
 
+	requiredBins := requiredRuntimeCommands(rt)
 	res := &BootstrapResult{
 		Transport:    tr.Name(),
 		Target:       tr.Target(),
 		PolicySHA256: pol.SpecSHA256,
 		Steps: []string{
-			"Verify VM base binaries (osf-run, codex, op, git, actions/runner) and 3-user isolation (osf-admin, osf-broker, osf-agent)",
+			fmt.Sprintf("Verify VM binaries (%s, actions/runner) and 3-user isolation (osf-admin, osf-broker, osf-agent)", strings.Join(requiredBins, ", ")),
 			fmt.Sprintf("Write host-immutable /etc/osf/runner-policy.yaml (0644 root:root, specSha256=%s)", pol.SpecSHA256),
 			"Stream per-runtime OP_SERVICE_ACCOUNT_TOKEN into /etc/osf/env (0600 osf-broker:osf-broker)",
 			fmt.Sprintf("Register ephemeral actions/runner to %s with labels [%s]", opts.ControlRepo, strings.Join(rt.RunnerLabels, ",")),
-			"Verify or run isolated `codex login` under osf-agent",
+			fmt.Sprintf("Verify configured harness auth under osf-agent (%s)", strings.Join(spec.SortedKeys(rt.Harnesses), ", ")),
 			"Run preflight security checks (osf-agent denied /etc/osf/env, osf-broker vault access, runner systemd active)",
 		},
 	}
@@ -67,14 +82,18 @@ func Bootstrap(ctx context.Context, tree *spec.FactoryTree, tr Transport, opts B
 		return res, nil
 	}
 
-	// 1. Verify VM prerequisites.
-	preflightCmd := `set -euo pipefail
-for bin in osf-run codex git; do
+	// 1. Verify VM prerequisites for all configured harnesses.
+	quotedBins := make([]string, 0, len(requiredBins))
+	for _, bin := range requiredBins {
+		quotedBins = append(quotedBins, ShellQuote(bin))
+	}
+	preflightCmd := fmt.Sprintf(`set -euo pipefail
+for bin in %s; do
   command -v "$bin" >/dev/null
 done
 id -u osf-broker >/dev/null
 id -u osf-agent >/dev/null
-`
+`, strings.Join(quotedBins, " "))
 	if _, err := tr.Run(ctx, preflightCmd); err != nil {
 		return nil, fmt.Errorf("VM readiness check failed: %w", err)
 	}
@@ -113,14 +132,32 @@ fi
 		}
 	}
 
-	// 5. Optional Codex auth check under osf-agent.
-	if !opts.SkipCodexLogin {
-		authCmd := "sudo -u osf-agent HOME=/home/osf-agent codex login status"
-		if opts.Reauth {
-			authCmd = "sudo -u osf-agent HOME=/home/osf-agent codex login --device-auth"
-		}
-		if _, err := tr.Run(ctx, authCmd); err != nil {
-			return nil, fmt.Errorf("codex auth check under osf-agent failed (run `sudo -u osf-agent codex login` on VM): %w", err)
+	// 5. Optional harness auth checks under osf-agent for subscription harnesses with non-interactive checks.
+	if !opts.SkipHarnessAuth && !opts.SkipCodexLogin {
+		for _, hName := range spec.SortedKeys(rt.Harnesses) {
+			hCfg := rt.Harnesses[hName]
+			if hCfg.AuthMode != "subscription" {
+				continue
+			}
+			info, ok := harness.LookupAdapterInfo(hCfg.EffectiveAdapter(hName))
+			if !ok {
+				continue
+			}
+			checkCmd := info.AuthCheckCmd
+			if opts.Reauth && info.ReauthCmd != "" {
+				checkCmd = info.ReauthCmd
+			}
+			if checkCmd == "" {
+				continue
+			}
+			authCmd := "sudo -u osf-agent HOME=/home/osf-agent " + checkCmd
+			if _, err := tr.Run(ctx, authCmd); err != nil {
+				hint := info.ReauthCmd
+				if hint == "" {
+					hint = info.AuthCheckCmd
+				}
+				return nil, fmt.Errorf("harness %q auth check under osf-agent failed (run `sudo -u osf-agent %s` on VM): %w", hName, hint, err)
+			}
 		}
 	}
 
@@ -144,7 +181,7 @@ echo "PREFLIGHT_OK"
 	return res, nil
 }
 
-// StatusReport holds runtime health and policy drift diagnostics.
+// StatusReport holds runtime health, policy drift, and per-harness auth diagnostics.
 type StatusReport struct {
 	RuntimeName   string
 	Target        string
@@ -153,11 +190,13 @@ type StatusReport struct {
 	PolicyInSync  bool
 	RunnerService string
 	CodexAuth     string
+	HarnessAuth   map[string]string
 }
 
-// Status inspects a runtime VM for policy drift, runner service state, and codex auth.
+// Status inspects a runtime VM for policy drift, runner service state, and configured harness auth.
 func Status(ctx context.Context, tree *spec.FactoryTree, tr Transport, runtimeName string) (*StatusReport, error) {
-	if _, ok := tree.Runtimes[runtimeName]; !ok {
+	rt, ok := tree.Runtimes[runtimeName]
+	if !ok {
 		return nil, fmt.Errorf("unknown runtime %q", runtimeName)
 	}
 	expectedSHA, err := policy.ComputeTreeSHA256(tree.RootDir)
@@ -165,14 +204,24 @@ func Status(ctx context.Context, tree *spec.FactoryTree, tr Transport, runtimeNa
 		return nil, err
 	}
 
-	script := `set -euo pipefail
+	var authProbes strings.Builder
+	for _, hName := range spec.SortedKeys(rt.Harnesses) {
+		hCfg := rt.Harnesses[hName]
+		info, ok := harness.LookupAdapterInfo(hCfg.EffectiveAdapter(hName))
+		if !ok || info.AuthCheckCmd == "" {
+			continue
+		}
+		fmt.Fprintf(&authProbes, "if sudo -u osf-agent HOME=/home/osf-agent %s >/dev/null 2>&1; then echo %s; else echo %s; fi\n",
+			info.AuthCheckCmd, ShellQuote("AUTH_"+hName+"=valid"), ShellQuote("AUTH_"+hName+"=invalid"))
+	}
+
+	script := fmt.Sprintf(`set -euo pipefail
 sha=$(grep -E '^specSha256:' /etc/osf/runner-policy.yaml 2>/dev/null | awk '{print $2}' | tr -d '"' || echo "missing")
 svc=$(systemctl is-active osf-runner.service 2>/dev/null || echo "inactive")
-auth=$(sudo -u osf-agent HOME=/home/osf-agent codex login status >/dev/null 2>&1 && echo "valid" || echo "invalid")
 echo "SHA=$sha"
 echo "SVC=$svc"
-echo "AUTH=$auth"
-`
+%s`, authProbes.String())
+
 	out, err := tr.Run(ctx, script)
 	if err != nil {
 		return nil, fmt.Errorf("status check on %s: %w", tr.Target(), err)
@@ -182,17 +231,35 @@ echo "AUTH=$auth"
 		RuntimeName: runtimeName,
 		Target:      tr.Target(),
 		ExpectedSHA: expectedSHA,
+		HarnessAuth: make(map[string]string),
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
-			switch k {
-			case "SHA":
+			switch {
+			case k == "SHA":
 				rep.RemoteSHA = v
-			case "SVC":
+			case k == "SVC":
 				rep.RunnerService = v
-			case "AUTH":
+			case k == "AUTH":
 				rep.CodexAuth = v
+				rep.HarnessAuth["codex"] = v
+			case strings.HasPrefix(k, "AUTH_"):
+				hName := strings.TrimPrefix(k, "AUTH_")
+				rep.HarnessAuth[hName] = v
+				if hName == "codex" {
+					rep.CodexAuth = v
+				}
 			}
+		}
+	}
+	if rep.CodexAuth == "" {
+		if len(rep.HarnessAuth) > 0 {
+			for _, hName := range spec.SortedKeys(rep.HarnessAuth) {
+				rep.CodexAuth = rep.HarnessAuth[hName]
+				break
+			}
+		} else {
+			rep.CodexAuth = "configured"
 		}
 	}
 	rep.PolicyInSync = rep.RemoteSHA == expectedSHA
