@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./docs/assets/header.png" alt="Open Software Factory — Git-native autonomous coding workflows" width="100%" />
+  <img src="./docs/assets/header.webp" alt="Open Software Factory — Git-native autonomous coding workflows" width="100%" />
 </p>
 
 # Open Software Factory
@@ -11,7 +11,7 @@ A declarative, Git-native control plane for running subscription-backed coding C
 ## How it works
 
 <p align="center">
-  <img src="./docs/assets/how-it-works.png" alt="How Open Software Factory works: 01 TRIGGER on Cloudflare (triggers/*.yaml) to 02 DISPATCH on GitHub Actions (factory.yaml and automations/*.md) to 03 IMPLEMENT on Isolated Linux VM (runtimes/*.yaml, secrets/*.yaml, skills/*/SKILL.md), all driven by a signed osfs/0.1 declarative YAML spec" width="100%" />
+  <img src="./docs/assets/how-it-works.webp" alt="How Open Software Factory works: 01 TRIGGER on Cloudflare (triggers/*.yaml) to 02 DISPATCH on GitHub Actions (factory.yaml and automations/*.md) to 03 IMPLEMENT on Isolated Linux VM (runtimes/*.yaml, secrets/*.yaml, skills/*/SKILL.md), all driven by a signed osfs/0.1 declarative YAML spec" width="100%" />
 </p>
 
 Your private factory repository is the single source of truth. Signed commits to `main` define which repositories can be modified, which GitHub actors may trigger runs, which secrets each project receives, and which automations respond to webhooks or schedules.
@@ -142,5 +142,5 @@ See [Security Model](./docs/security.md) for trust boundaries, host-immutable ru
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for local build instructions, test targets, repository layout, and release workflows.
 
 <p align="center">
-  <img src="./docs/assets/footer.png" alt="Open Software Factory — Own your autonomous coding workflows (osfs/0.1)" width="100%" />
+  <img src="./docs/assets/footer.webp" alt="Open Software Factory — Own your autonomous coding workflows (osfs/0.1)" width="100%" />
 </p>
