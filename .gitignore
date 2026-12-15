@@ -21,8 +21,11 @@ coverage.out
 .DS_Store
 *.swp
 
-# Cloudflare Ingress Worker
+# Cloudflare Workers
 node_modules/
 cloudflare-ingress/.cf/
 cloudflare-ingress/.cloudflare/
 cloudflare-ingress/dist/
+site/.cf/
+site/.cloudflare/
+site/dist/

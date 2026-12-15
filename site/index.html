@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Open Software Factory — Git-native autonomous coding workflows</title>
+    <meta
+      name="description"
+      content="Put your coding CLIs on autopilot. Turn GitHub issues, Sentry alerts, and cron schedules into verified Draft PRs inside isolated Linux VMs — using subscriptions you already own."
+    />
+    <meta name="theme-color" content="#0E1012" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a href="#top" class="brand-lockup" aria-label="Open Software Factory Home">
+          <svg
+            class="brand-mark"
+            viewBox="0 0 64 64"
+            width="28"
+            height="28"
+            aria-hidden="true"
+          >
+            <path
+              d="M 40 12 H 12 V 52 H 52 V 24"
+              fill="none"
+              stroke="#F4F3EF"
+              stroke-width="4.5"
+              stroke-linecap="square"
+              stroke-linejoin="miter"
+            />
+            <path
+              d="M 32 52 V 32 L 42 22"
+              fill="none"
+              stroke="#F4F3EF"
+              stroke-width="4.5"
+              stroke-linecap="square"
+              stroke-linejoin="miter"
+            />
+            <rect x="44" y="10" width="10" height="10" fill="#E86A2C" />
+          </svg>
+          <span class="brand-wordmark">Open Software Factory</span>
+        </a>
+
+        <nav class="site-nav" aria-label="Primary navigation">
+          <a href="#workflow">Workflow</a>
+          <a href="#harnesses">Harnesses</a>
+          <a href="#operations">Dashboard</a>
+          <a href="#security">Security</a>
+          <a
+            href="https://github.com/ifokeev/open-software-factory/tree/main/docs"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Docs
+          </a>
+        </nav>
+
+        <div class="header-actions">
+          <a
+            class="btn-outline btn-sm"
+            href="https://github.com/ifokeev/open-software-factory"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub
+          </a>
+          <button
+            type="button"
+            class="mobile-nav-toggle"
+            id="mobile-nav-toggle"
+            aria-expanded="false"
+            aria-controls="mobile-nav"
+            aria-label="Toggle navigation menu"
+          >
+            Menu
+          </button>
+        </div>
+      </div>
+
+      <div class="mobile-nav" id="mobile-nav" hidden>
+        <a href="#workflow">Workflow</a>
+        <a href="#harnesses">Harnesses</a>
+        <a href="#operations">Dashboard</a>
+        <a href="#security">Security</a>
+        <a
+          href="https://github.com/ifokeev/open-software-factory/tree/main/docs"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Docs
+        </a>
+        <a
+          href="https://github.com/ifokeev/open-software-factory"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          GitHub
+        </a>
+      </div>
+    </header>
+
+    <main>
+      <!-- Section 1 of 6: Hero -->
+      <section id="top" class="section-hero drafting-grid">
+        <span class="reg-mark reg-bl" aria-hidden="true">+</span>
+        <span class="reg-mark reg-br" aria-hidden="true">+</span>
+
+        <div class="container hero-stage">
+          <div class="hero-schematic-wrap" id="hero-schematic"></div>
+
+          <div class="hero-copy">
+            <h1>Put your coding CLIs<br />on autopilot.</h1>
+            <p class="hero-sub">
+              Turn issues, alerts, and cron schedules into verified Draft PRs on your own isolated Linux VMs.
+            </p>
+
+            <div class="hero-cta-row">
+              <a href="#quickstart" class="btn-primary">Get Started →</a>
+              <button
+                type="button"
+                class="cli-copy-box"
+                data-copy="osf init my-factory"
+                aria-label="Copy command osf init my-factory"
+              >
+                <span class="cli-prompt">$</span>
+                <code>osf init my-factory</code>
+                <span class="copy-indicator" aria-live="polite">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                    <rect x="5" y="5" width="8.5" height="8.5" rx="1" />
+                    <path d="M11 3.5V2.8A1.3 1.3 0 0 0 9.7 1.5H2.8A1.3 1.3 0 0 0 1.5 2.8v6.9A1.3 1.3 0 0 0 2.8 11h.7" />
+                  </svg>
+                  <span class="copy-label">Copy</span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div class="hero-meta-coord">
+            SPEC osfs/0.1 &nbsp;·&nbsp; SELF-HOSTED &nbsp;·&nbsp; ZERO API MARKUP
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 2 of 6: Workflow -->
+      <section id="workflow" class="section-workflow">
+        <div class="rhythm-lines" aria-hidden="true"></div>
+        <div class="container">
+          <div class="section-header-split">
+            <div>
+              <p class="eyebrow">01 / WORKFLOW</p>
+              <h2>From labeled issue to<br />reviewable Draft PR.</h2>
+            </div>
+            <a
+              class="inline-arrow-link"
+              href="https://github.com/ifokeev/open-software-factory/blob/main/docs/architecture.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Read architecture guide ↗
+            </a>
+          </div>
+
+          <div class="workflow-stack">
+            <article class="wf-card">
+              <p class="wf-label">GITHUB ISSUE #142</p>
+              <h3>Fix flaky auth refresh</h3>
+              <span class="badge-autopilot">autopilot</span>
+              <div class="wf-divider"></div>
+              <p class="wf-foot">or Sentry alert · UTC cron trigger</p>
+            </article>
+
+            <div class="wf-arrow" aria-hidden="true">→</div>
+
+            <article class="wf-card">
+              <p class="wf-label">ISOLATED LINUX VM</p>
+              <div class="wf-terminal">
+                <div class="wf-term-row">
+                  <span class="dot-orange" aria-hidden="true"></span>
+                  <span>osf-agent · 3-user sandbox</span>
+                </div>
+                <div class="wf-term-muted">Running codex / claude-code / agy</div>
+                <div class="wf-term-pass">
+                  <span class="chev">&gt;</span> 48/48 tests passed · secrets scrubbed
+                </div>
+              </div>
+            </article>
+
+            <div class="wf-arrow" aria-hidden="true">→</div>
+
+            <article class="wf-card wf-card-hero">
+              <span class="hero-anchor-sq" aria-hidden="true"></span>
+              <div class="wf-pr-meta">
+                <span class="badge-outline">DRAFT PR</span>
+                <code>factory/fix-142</code>
+              </div>
+              <h3>fix(auth): prevent token refresh race</h3>
+              <div class="wf-divider"></div>
+              <ul class="wf-checks">
+                <li><span class="chk">✓</span> Tests pass</li>
+                <li><span class="chk">✓</span> .github/workflows locked</li>
+                <li><span class="chk">✓</span> Human review</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 3 of 6: Multi-Harness Matrix -->
+      <section id="harnesses" class="section-harnesses">
+        <div class="diptych-grid">
+          <div class="diptych-left">
+            <div class="diptych-left-inner">
+              <p class="index-kicker">open-software-factory.dev // HARNESS INDEX</p>
+
+              <div class="harness-table" role="region" aria-label="Supported coding agent harnesses">
+                <div class="harness-table-head">
+                  <span>NAME</span>
+                  <span>CLI BINARY</span>
+                  <span>AUTH</span>
+                </div>
+                <div id="harness-rows" class="harness-rows"></div>
+              </div>
+
+              <div class="harness-drawer-controls">
+                <button type="button" id="toggle-all-harnesses" class="btn-ghost-inline">
+                  Show all 14 adapters individually +
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="diptych-right">
+            <div class="diptych-right-inner">
+              <p class="eyebrow">02 / BRING YOUR OWN CLI</p>
+              <h2>13 coding agents.<br />Zero API markup.</h2>
+              <p class="diptych-copy">
+                Run the Claude Code, Codex, Antigravity, Muse, or OpenCode subscriptions you already pay for — or plug in any CLI with <code>adapter: custom</code>.
+              </p>
+
+              <button
+                type="button"
+                class="cli-copy-box cli-copy-wide"
+                data-copy="osf harnesses"
+                aria-label="Copy command osf harnesses"
+              >
+                <span class="cli-prompt">$</span>
+                <code>osf harnesses</code>
+                <span class="copy-indicator" aria-live="polite">
+                  <span class="copy-label">Copy</span>
+                </span>
+              </button>
+
+              <a
+                class="btn-outline btn-explore"
+                href="https://github.com/ifokeev/open-software-factory/blob/main/docs/harnesses.md"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Explore all 14 adapters →
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 4 of 6: Operations & Dashboard (Second-Read Material Switch) -->
+      <section id="operations" class="section-operations">
+        <div class="container ops-wrap">
+          <div class="ops-header">
+            <p class="eyebrow">03 / ZERO-KNOWLEDGE OPERATIONS</p>
+            <h2>One read-only dashboard. Zero secrets on the edge.</h2>
+            <p class="ops-sub">
+              Cloudflare Access UI backed by signed Git config and live runner telemetry.
+            </p>
+          </div>
+
+          <div class="ops-frame-stage">
+            <div class="browser-chrome">
+              <div class="browser-topbar">
+                <div class="browser-dots" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </div>
+                <div class="browser-address">
+                  <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+                    <rect x="2.2" y="5.2" width="7.6" height="5.3" rx="1" />
+                    <path d="M3.8 5.2V3.8a2.2 2.2 0 1 1 4.4 0v1.4" />
+                  </svg>
+                  <span>ops.open-software-factory.dev</span>
+                </div>
+                <div class="browser-spacer" aria-hidden="true"></div>
+              </div>
+
+              <!-- Warm Paper Second-Read Inset matching dashboard-preview.webp -->
+              <div class="paper-dashboard">
+                <div class="paper-top">
+                  <div>
+                    <div class="paper-title-row">
+                      <svg viewBox="0 0 64 64" width="22" height="22" aria-hidden="true">
+                        <rect x="2" y="2" width="60" height="60" rx="10" fill="#171717" />
+                        <path d="M 40 16 H 16 V 48 H 48 V 25" fill="none" stroke="#FAF9F5" stroke-width="4.5" stroke-linecap="square" />
+                        <path d="M 32 48 V 32 L 40 24" fill="none" stroke="#FAF9F5" stroke-width="4.5" stroke-linecap="square" />
+                        <rect x="42" y="14" width="8" height="8" fill="#E86A2C" />
+                      </svg>
+                      <span class="paper-wordmark">my-factory</span>
+                    </div>
+                    <p class="paper-meta">
+                      osfs/0.1 &nbsp;/&nbsp; myorg/my-factory &nbsp;/&nbsp; operator@myorg.dev &nbsp;/&nbsp; spec #a1b2c3d4 &nbsp;/&nbsp; UTC 16:45
+                    </p>
+                  </div>
+
+                  <div class="paper-controls">
+                    <span class="paper-pill"><span class="green-dot"></span>Auto-refresh: 30s</span>
+                    <span class="paper-pill paper-pill-dark">↻ Refresh <kbd>R</kbd></span>
+                    <span class="paper-pill">Open GitHub Actions ↗</span>
+                  </div>
+                </div>
+
+                <div class="paper-inventory">
+                  <span><strong>2</strong> Projects</span>
+                  <span>·</span>
+                  <span><strong>2</strong> Runtimes</span>
+                  <span>·</span>
+                  <span><strong>3</strong> Triggers</span>
+                  <span>·</span>
+                  <span><strong>0</strong> Secrets Stored</span>
+                </div>
+
+                <div class="paper-kpi-grid">
+                  <div class="paper-kpi">
+                    <span class="kpi-label">RUNTIMES ONLINE</span>
+                    <strong class="kpi-val">2/2</strong>
+                    <span class="kpi-sub">1 idle · 1 busy</span>
+                  </div>
+                  <div class="paper-kpi">
+                    <span class="kpi-label">AUTOMATIONS</span>
+                    <strong class="kpi-val">4/4</strong>
+                    <span class="kpi-sub">4 enabled · 2 projects</span>
+                  </div>
+                  <div class="paper-kpi">
+                    <span class="kpi-label">ACTIVE &amp; WAITING</span>
+                    <strong class="kpi-val">2</strong>
+                    <span class="kpi-sub">1 waiting approval · 1 running</span>
+                  </div>
+                  <div class="paper-kpi">
+                    <span class="kpi-label">SCHEDULED NEXT 24H</span>
+                    <strong class="kpi-val">3</strong>
+                    <span class="kpi-sub">UTC cron triggers</span>
+                  </div>
+                </div>
+
+                <div class="paper-panels">
+                  <div class="paper-card">
+                    <div class="paper-card-head">
+                      <strong>Runtimes</strong>
+                      <span>2/2 live</span>
+                    </div>
+                    <div class="runtime-item">
+                      <div>
+                        <div class="runtime-name">local <span class="tag-gray">LOCAL</span></div>
+                        <div class="runtime-spec">linux/arm64 · vm · 2 slots</div>
+                      </div>
+                      <div class="runtime-stat">
+                        <span class="pill-ok">ONLINE</span>
+                        <span>1/1 online</span>
+                      </div>
+                    </div>
+                    <div class="runtime-item">
+                      <div>
+                        <div class="runtime-name">hetzner-eu-1 <span class="tag-gray">REMOTE</span></div>
+                        <div class="runtime-spec">linux/x86_64 · vm · 2 slots</div>
+                      </div>
+                      <div class="runtime-stat">
+                        <span class="pill-busy">BUSY</span>
+                        <span>1/1 busy</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="paper-card">
+                    <div class="paper-card-head">
+                      <strong>Webhook &amp; Cron Logs</strong>
+                      <span>18 webhook · 6 cron · 1 blocked</span>
+                    </div>
+                    <div class="log-filter-bar" role="group" aria-label="Filter webhook and cron logs">
+                      <button type="button" class="filter-chip is-active" data-log-filter="all">✓ All</button>
+                      <button type="button" class="filter-chip" data-log-filter="webhook">Webhooks</button>
+                      <button type="button" class="filter-chip" data-log-filter="cron">Cron</button>
+                      <button type="button" class="filter-chip" data-log-filter="rejected">Rejected</button>
+                    </div>
+                    <div id="dashboard-log-rows" class="dashboard-log-rows"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="side-rail-caption" aria-hidden="true">
+              hooks.domain → HMAC &nbsp;·&nbsp; ops.domain → Access
+            </div>
+          </div>
+
+          <div class="ops-footer-cta">
+            <a
+              class="inline-muted-link"
+              href="https://github.com/ifokeev/open-software-factory/blob/main/docs/cloudflare-setup.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Inspect Cloudflare split-host setup →
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 5 of 6: Security Bento Grid -->
+      <section id="security" class="section-security">
+        <div class="container">
+          <div class="security-top">
+            <div>
+              <p class="eyebrow">04 / SECURITY MODEL</p>
+              <h2>Safe while you sleep.</h2>
+            </div>
+            <div class="security-proof">
+              <p>
+                Host-immutable runner policy and 8 adversarial security suites pass on every commit.
+              </p>
+              <a
+                class="inline-arrow-link"
+                href="https://github.com/ifokeev/open-software-factory/blob/main/docs/security.md"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Audit security model ↗
+              </a>
+            </div>
+          </div>
+
+          <div class="bento-grid">
+            <article class="bento-cell bento-tall">
+              <p class="bento-kicker kicker-orange">01 · PRIVILEGE BOUNDARY</p>
+              <h3>Three-User Linux VM Isolation</h3>
+
+              <div class="priv-diagram">
+                <div class="priv-box">
+                  <strong>osf-admin</strong>
+                  <span>Bootstrap only</span>
+                </div>
+                <div class="priv-arrow" aria-hidden="true">↓</div>
+                <div class="priv-box">
+                  <strong>osf-broker</strong>
+                  <span>0600 /etc/osf/env · mints 1h App token</span>
+                </div>
+                <div class="priv-wall" role="separator" aria-label="Privilege wall"></div>
+                <div class="priv-box priv-box-agent">
+                  <strong>osf-agent (nologin)</strong>
+                  <span>0 access to vaults or /etc/osf/env</span>
+                </div>
+              </div>
+            </article>
+
+            <article class="bento-cell bento-wide">
+              <p class="bento-kicker">02 · CREDENTIAL HYGIENE</p>
+              <h3>8 Scoped Secret Providers + Redaction</h3>
+              <p class="bento-body">
+                1Password · SOPS · Vault · AWS · GCP · Bitwarden · Keychain · Env
+              </p>
+              <p class="bento-mono">
+                Scrubs plaintext, base64, and URL-encoded forms from every log stream
+              </p>
+            </article>
+
+            <article class="bento-cell">
+              <p class="bento-kicker">03 · CHANGE CONTROL</p>
+              <h3>Draft-PR Guardrails</h3>
+              <p class="bento-body">
+                Pushes strictly to <code>factory/*</code> branches. Blocks <code>.github/workflows/**</code> edits and honors GitHub Environment approval gates.
+              </p>
+            </article>
+
+            <article class="bento-cell bento-accent">
+              <p class="bento-kicker kicker-dark">04 · SOURCE OF TRUTH</p>
+              <h3>100% Git-Native Spec</h3>
+              <p class="bento-body-dark">
+                Signed commits on main · osfs/0.1 schema · Zero databases
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 6 of 6: Quick Start, Closing CTA & Footer -->
+      <section id="quickstart" class="section-finale drafting-grid">
+        <div class="ruler-edge ruler-top" aria-hidden="true"></div>
+        <span class="reg-mark reg-tl" aria-hidden="true">+</span>
+        <span class="reg-mark reg-tr" aria-hidden="true">+</span>
+
+        <div class="container finale-center">
+          <p class="eyebrow">GET STARTED</p>
+          <h2>Own your autonomous<br />software factory.</h2>
+
+          <button
+            type="button"
+            class="cli-copy-card"
+            data-copy="curl -fsSL https://open-software-factory.dev/install.sh | sh && osf init my-factory"
+            aria-label="Copy install and init commands"
+          >
+            <div class="cli-copy-lines">
+              <div><span class="cli-prompt">$</span> <code>curl -fsSL https://open-software-factory.dev/install.sh | sh</code></div>
+              <div><span class="cli-prompt">$</span> <code>osf init my-factory</code></div>
+            </div>
+            <span class="copy-indicator" aria-live="polite">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                <rect x="5" y="5" width="8.5" height="8.5" rx="1" />
+                <path d="M11 3.5V2.8A1.3 1.3 0 0 0 9.7 1.5H2.8A1.3 1.3 0 0 0 1.5 2.8v6.9A1.3 1.3 0 0 0 2.8 11h.7" />
+              </svg>
+              <span class="copy-label">Copy</span>
+            </span>
+          </button>
+
+          <div class="finale-buttons">
+            <a
+              href="https://github.com/ifokeev/open-software-factory#quick-start"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn-primary"
+            >
+              Read Quick Start →
+            </a>
+            <a
+              href="https://github.com/ifokeev/open-software-factory"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn-outline"
+            >
+              View on GitHub
+            </a>
+          </div>
+        </div>
+
+        <footer class="site-footer">
+          <div class="container footer-inner">
+            <div class="footer-brand">
+              <svg viewBox="0 0 64 64" width="22" height="22" aria-hidden="true">
+                <path
+                  d="M 40 12 H 12 V 52 H 52 V 24"
+                  fill="none"
+                  stroke="#F4F3EF"
+                  stroke-width="4.5"
+                  stroke-linecap="square"
+                />
+                <path
+                  d="M 32 52 V 32 L 42 22"
+                  fill="none"
+                  stroke="#F4F3EF"
+                  stroke-width="4.5"
+                  stroke-linecap="square"
+                />
+                <rect x="44" y="10" width="10" height="10" fill="#E86A2C" />
+              </svg>
+              <span class="footer-domain">open-software-factory.dev</span>
+              <span class="footer-spec">SPEC osfs/0.1</span>
+            </div>
+
+            <nav class="footer-links" aria-label="Footer navigation">
+              <a href="https://github.com/ifokeev/open-software-factory/tree/main/docs" target="_blank" rel="noopener noreferrer">Docs</a>
+              <a href="https://github.com/ifokeev/open-software-factory/blob/main/docs/harnesses.md" target="_blank" rel="noopener noreferrer">Harnesses</a>
+              <a href="https://github.com/ifokeev/open-software-factory/blob/main/docs/security.md" target="_blank" rel="noopener noreferrer">Security</a>
+              <a href="https://github.com/ifokeev/open-software-factory/blob/main/docs/cli-reference.md" target="_blank" rel="noopener noreferrer">CLI Reference</a>
+              <a href="https://github.com/ifokeev/open-software-factory" target="_blank" rel="noopener noreferrer">GitHub</a>
+            </nav>
+          </div>
+          <div class="ruler-edge ruler-bottom" aria-hidden="true"></div>
+          <span class="reg-mark reg-bl" aria-hidden="true">+</span>
+          <span class="reg-mark reg-br" aria-hidden="true">+</span>
+        </footer>
+      </section>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

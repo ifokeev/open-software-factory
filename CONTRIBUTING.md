@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - **Go 1.24+** to build `osf`, `osf-run`, and run tests
-- **Node.js 22+** and `npm` for `cloudflare-ingress/`
+- **Node.js 22+** and `npm` for `cloudflare-ingress/` and `site/`
 - **Terraform or OpenTofu** for validating `infra/terraform/`
 
 ## Repository Layout
@@ -15,6 +15,7 @@
 | `schemas/` | Canonical JSON Schema Draft 2020-12 definitions for `osfs/0.1` |
 | `template/` | Starter factory files embedded into the `osf` binary (`osf init`) |
 | `cloudflare-ingress/` | Cloudflare Worker + SQLite `IngressGuardDO` Durable Object (`cf` CLI + Vite) |
+| `site/` | Marketing landing page (`open-software-factory.dev`, Vite + Cloudflare Workers Static Assets) |
 | `infra/terraform/` | `osf-linux-vm` and `osf-headscale` modules plus `local-vm`, `hetzner`, and `headscale-hetzner` examples |
 | `scripts/` | Checksum-verifying POSIX installer (`install.sh`) |
 | `.github/workflows/` | CI and tagged GitHub Release automation (`v*`) |
@@ -26,7 +27,7 @@
 ```bash
 make build          # Build static ./bin/osf and ./bin/osf-run for the host OS
 make install        # Build and install osf + osf-run into ~/.local/bin (override with PREFIX=...)
-make test-all       # Run go vet, Go race tests, Cloudflare Worker typecheck + tests, and Terraform checks
+make test-all       # Run go vet, Go race tests, Cloudflare Worker & site checks, and Terraform validation
 make test-security  # Run the adversarial security suite in tests/security/
 make gen-docs       # Regenerate schema tables in docs/ and recompile cloudflare-ingress/src/manifest.json
 make check-docs     # Fail if any generated Markdown schema table is out of sync
