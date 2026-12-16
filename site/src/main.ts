@@ -1,5 +1,11 @@
 import "./styles.css";
-import { DASHBOARD_LOGS, HARNESS_ITEMS, type LogFilter } from "./data";
+import {
+  DASHBOARD_LOGS,
+  HARNESS_ITEMS,
+  HOW_IT_WORKS_SPECS,
+  type HowItWorksStage,
+  type LogFilter,
+} from "./data";
 import { mountHeroSchematic } from "./hero-schematic";
 
 // 1. Mount & animate Hero SVG pipeline schematic
@@ -31,22 +37,25 @@ if (mobileToggle && mobileNav) {
 }
 
 // 3. Copy-to-clipboard CLI controls
+async function copyWithButtonFeedback(btn: HTMLButtonElement, text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Clipboard API may be unavailable in insecure contexts; still show feedback.
+  }
+  const label = btn.querySelector(".copy-label");
+  btn.classList.add("is-copied");
+  if (label) label.textContent = "Copied";
+  window.setTimeout(() => {
+    btn.classList.remove("is-copied");
+    if (label) label.textContent = "Copy";
+  }, 1600);
+}
+
 for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
-  btn.addEventListener("click", async () => {
+  btn.addEventListener("click", () => {
     const cmd = btn.getAttribute("data-copy");
-    if (!cmd) return;
-    try {
-      await navigator.clipboard.writeText(cmd);
-    } catch {
-      // Clipboard API may be unavailable in insecure contexts; still show feedback.
-    }
-    const label = btn.querySelector(".copy-label");
-    btn.classList.add("is-copied");
-    if (label) label.textContent = "Copied";
-    window.setTimeout(() => {
-      btn.classList.remove("is-copied");
-      if (label) label.textContent = "Copy";
-    }, 1600);
+    if (cmd) void copyWithButtonFeedback(btn, cmd);
   });
 }
 
@@ -177,7 +186,187 @@ filterChips.forEach((chip) => {
       c.classList.toggle("is-active", c.getAttribute("data-log-filter") === f);
     });
     renderDashboardLogs();
+
+// 6. Interactive "How it works" architectural blueprint & spec drawer
+let selectedHiwStage: HowItWorksStage | null = null;
+let hoveredHiwStage: HowItWorksStage | null = null;
+
+const hiwStageEls = document.querySelectorAll<HTMLElement>("[data-hiw-stage]");
+const hiwUpEls = document.querySelectorAll<HTMLElement>("[data-hiw-up]");
+const hiwDrawer = document.getElementById("hiw-spec-drawer");
+const hiwDrawerKicker = document.getElementById("hiw-drawer-kicker");
+const hiwDrawerFile = document.getElementById("hiw-drawer-file");
+const hiwDrawerSummary = document.getElementById("hiw-drawer-summary");
+const hiwDrawerCode = document.getElementById("hiw-drawer-code");
+const hiwDrawerCopy = document.getElementById("hiw-drawer-copy") as HTMLButtonElement | null;
+const hiwDrawerClose = document.getElementById("hiw-drawer-close");
+
+function syncHiwBlueprintState(): void {
+  const activeHover = hoveredHiwStage;
+
+  hiwStageEls.forEach((el) => {
+    const stage = el.getAttribute("data-hiw-stage") as HowItWorksStage | null;
+    const isSelected = stage !== null && stage === selectedHiwStage;
+    const isHighlighted = stage !== null && (stage === activeHover || isSelected);
+    el.classList.toggle("is-selected", isSelected);
+    el.classList.toggle("is-highlighted", isHighlighted);
+    el.setAttribute("aria-pressed", String(isSelected));
+  });
+
+  hiwUpEls.forEach((el) => {
+    const stage = el.getAttribute("data-hiw-up") as HowItWorksStage | null;
+    el.classList.toggle(
+      "is-highlighted",
+      stage !== null && (stage === activeHover || stage === selectedHiwStage),
+    );
+  });
+
+  if (!hiwDrawer) return;
+  if (!selectedHiwStage) {
+    hiwDrawer.setAttribute("hidden", "");
+    return;
+  }
+
+  const spec = HOW_IT_WORKS_SPECS[selectedHiwStage];
+  if (hiwDrawerKicker) hiwDrawerKicker.textContent = spec.laneLabel;
+  if (hiwDrawerFile) hiwDrawerFile.textContent = spec.filePath;
+  if (hiwDrawerSummary) hiwDrawerSummary.textContent = spec.summary;
+  if (hiwDrawerCode) hiwDrawerCode.textContent = spec.snippet;
+  hiwDrawer.removeAttribute("hidden");
+}
+
+function toggleHiwStage(stage: HowItWorksStage): void {
+  selectedHiwStage = selectedHiwStage === stage ? null : stage;
+  syncHiwBlueprintState();
+}
+
+hiwStageEls.forEach((el) => {
+  const stage = el.getAttribute("data-hiw-stage") as HowItWorksStage | null;
+  if (!stage) return;
+
+  el.addEventListener("mouseenter", () => {
+    hoveredHiwStage = stage;
+    syncHiwBlueprintState();
+  });
+  el.addEventListener("mouseleave", () => {
+    if (hoveredHiwStage === stage) {
+      hoveredHiwStage = null;
+      syncHiwBlueprintState();
+    }
+  });
+  el.addEventListener("click", () => {
+    toggleHiwStage(stage);
+  });
+  if (el.tagName !== "BUTTON") {
+    el.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        toggleHiwStage(stage);
+      }
+    });
+  }
+});
+
+hiwDrawerCopy?.addEventListener("click", () => {
+  if (!selectedHiwStage || !hiwDrawerCopy) return;
+  void copyWithButtonFeedback(hiwDrawerCopy, HOW_IT_WORKS_SPECS[selectedHiwStage].snippet);
+});
+
+hiwDrawerClose?.addEventListener("click", () => {
+  selectedHiwStage = null;
+  syncHiwBlueprintState();
+});
   });
 });
 
 renderDashboardLogs();
+
+// 6. Interactive "How it works" architectural blueprint & spec drawer
+let selectedHiwStage: HowItWorksStage | null = null;
+let hoveredHiwStage: HowItWorksStage | null = null;
+
+const hiwStageEls = document.querySelectorAll<HTMLElement>("[data-hiw-stage]");
+const hiwUpEls = document.querySelectorAll<HTMLElement>("[data-hiw-up]");
+const hiwDrawer = document.getElementById("hiw-spec-drawer");
+const hiwDrawerKicker = document.getElementById("hiw-drawer-kicker");
+const hiwDrawerFile = document.getElementById("hiw-drawer-file");
+const hiwDrawerSummary = document.getElementById("hiw-drawer-summary");
+const hiwDrawerCode = document.getElementById("hiw-drawer-code");
+const hiwDrawerCopy = document.getElementById("hiw-drawer-copy") as HTMLButtonElement | null;
+const hiwDrawerClose = document.getElementById("hiw-drawer-close");
+
+function syncHiwBlueprintState(): void {
+  const activeHover = hoveredHiwStage;
+
+  hiwStageEls.forEach((el) => {
+    const stage = el.getAttribute("data-hiw-stage") as HowItWorksStage | null;
+    const isSelected = stage !== null && stage === selectedHiwStage;
+    const isHighlighted = stage !== null && (stage === activeHover || isSelected);
+    el.classList.toggle("is-selected", isSelected);
+    el.classList.toggle("is-highlighted", isHighlighted);
+    el.setAttribute("aria-pressed", String(isSelected));
+  });
+
+  hiwUpEls.forEach((el) => {
+    const stage = el.getAttribute("data-hiw-up") as HowItWorksStage | null;
+    el.classList.toggle(
+      "is-highlighted",
+      stage !== null && (stage === activeHover || stage === selectedHiwStage),
+    );
+  });
+
+  if (!hiwDrawer) return;
+  if (!selectedHiwStage) {
+    hiwDrawer.setAttribute("hidden", "");
+    return;
+  }
+
+  const spec = HOW_IT_WORKS_SPECS[selectedHiwStage];
+  if (hiwDrawerKicker) hiwDrawerKicker.textContent = spec.laneLabel;
+  if (hiwDrawerFile) hiwDrawerFile.textContent = spec.filePath;
+  if (hiwDrawerSummary) hiwDrawerSummary.textContent = spec.summary;
+  if (hiwDrawerCode) hiwDrawerCode.textContent = spec.snippet;
+  hiwDrawer.removeAttribute("hidden");
+}
+
+function toggleHiwStage(stage: HowItWorksStage): void {
+  selectedHiwStage = selectedHiwStage === stage ? null : stage;
+  syncHiwBlueprintState();
+}
+
+hiwStageEls.forEach((el) => {
+  const stage = el.getAttribute("data-hiw-stage") as HowItWorksStage | null;
+  if (!stage) return;
+
+  el.addEventListener("mouseenter", () => {
+    hoveredHiwStage = stage;
+    syncHiwBlueprintState();
+  });
+  el.addEventListener("mouseleave", () => {
+    if (hoveredHiwStage === stage) {
+      hoveredHiwStage = null;
+      syncHiwBlueprintState();
+    }
+  });
+  el.addEventListener("click", () => {
+    toggleHiwStage(stage);
+  });
+  if (el.tagName !== "BUTTON") {
+    el.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        toggleHiwStage(stage);
+      }
+    });
+  }
+});
+
+hiwDrawerCopy?.addEventListener("click", () => {
+  if (!selectedHiwStage || !hiwDrawerCopy) return;
+  void copyWithButtonFeedback(hiwDrawerCopy, HOW_IT_WORKS_SPECS[selectedHiwStage].snippet);
+});
+
+hiwDrawerClose?.addEventListener("click", () => {
+  selectedHiwStage = null;
+  syncHiwBlueprintState();
+});
