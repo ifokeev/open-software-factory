@@ -670,7 +670,405 @@ h3 {
   margin-right: 4px;
 }
 
-/* Section 3: Multi-Harness Matrix Diptych */
+/* Section 3: How It Works Architectural Blueprint */
+.section-how-it-works {
+  position: relative;
+  background: var(--bg);
+  padding: 112px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.hiw-board {
+  position: relative;
+  padding: 52px 44px 40px;
+  background-color: #0c0e10;
+  background-image:
+    linear-gradient(to right, rgba(244, 243, 239, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(244, 243, 239, 0.03) 1px, transparent 1px);
+  background-size: 33.333% 100%, 100% 180px;
+  border: 1px solid var(--border);
+}
+
+.hiw-board .reg-tl {
+  top: 20px;
+  left: 16px;
+}
+.hiw-board .reg-tr {
+  top: 20px;
+  right: 16px;
+}
+.hiw-board .reg-bl {
+  bottom: 20px;
+  left: 16px;
+}
+.hiw-board .reg-br {
+  bottom: 20px;
+  right: 16px;
+}
+
+.hiw-pipeline {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr) 44px minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.hiw-lane {
+  display: flex;
+  flex-direction: column;
+}
+
+.hiw-lane-label {
+  margin: 0 0 18px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(244, 243, 239, 0.72);
+}
+
+.hiw-card {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 26px 26px 24px;
+  background: #131519;
+  border: 1px solid #2b2f38;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.hiw-card:hover,
+.hiw-card.is-highlighted {
+  border-color: rgba(244, 243, 239, 0.55);
+  background: #16191e;
+}
+
+.hiw-card.is-selected {
+  border-color: var(--accent);
+}
+
+.hiw-card:focus-visible,
+.hiw-spec-col:focus-visible,
+.hiw-drawer-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.hiw-card-focal {
+  border: 2px solid var(--fg);
+  outline: 1px solid rgba(244, 243, 239, 0.72);
+  outline-offset: -7px;
+  background: #14161b;
+}
+
+.hiw-card-focal.is-selected {
+  border-color: var(--accent);
+  outline-color: rgba(232, 106, 44, 0.7);
+}
+
+.hiw-focal-square {
+  position: absolute;
+  top: -11px;
+  right: -11px;
+  width: 24px;
+  height: 24px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.hiw-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+
+.hiw-step-num {
+  font-family: var(--mono);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--accent);
+  letter-spacing: -0.02em;
+}
+
+.hiw-icon {
+  color: rgba(244, 243, 239, 0.88);
+  flex-shrink: 0;
+}
+
+.hiw-card h3 {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.2;
+  margin-bottom: 6px;
+}
+
+.hiw-sub {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.hiw-divider {
+  margin: 20px 0 18px;
+  border-bottom: 1px solid #232730;
+}
+
+.hiw-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13.5px;
+  color: rgba(244, 243, 239, 0.86);
+}
+
+.hiw-list li {
+  position: relative;
+  padding-left: 16px;
+}
+
+.hiw-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.48em;
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+}
+
+.hiw-arrow-h {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 34px;
+}
+
+.hiw-up-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr) 44px minmax(0, 1fr);
+  align-items: center;
+}
+
+.hiw-up-cell {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0;
+  opacity: 0.78;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.hiw-up-cell.is-highlighted {
+  opacity: 1;
+  transform: translateY(-2px);
+}
+
+.hiw-flow-line {
+  stroke: var(--accent);
+  stroke-width: 1.75;
+  stroke-dasharray: 4 3;
+  animation: hiw-flow 1.4s linear infinite;
+}
+
+.hiw-arrowhead {
+  stroke: var(--accent);
+  stroke-width: 1.75;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+@keyframes hiw-flow {
+  from {
+    stroke-dashoffset: 14;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.hiw-spec-box {
+  background: #131519;
+  border: 1px solid #2b2f38;
+}
+
+.hiw-spec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 24px;
+  border-bottom: 1px solid #232730;
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(244, 243, 239, 0.8);
+}
+
+.hiw-spec-ver {
+  color: var(--accent);
+  text-transform: none;
+  letter-spacing: 0.06em;
+}
+
+.hiw-spec-cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.hiw-spec-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 20px 24px;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.hiw-spec-col + .hiw-spec-col {
+  border-left: 1px solid #232730;
+}
+
+.hiw-spec-col:hover,
+.hiw-spec-col.is-highlighted {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.hiw-spec-col.is-selected {
+  background: rgba(232, 106, 44, 0.07);
+}
+
+.hiw-spec-col strong {
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+  margin-bottom: 4px;
+}
+
+.hiw-spec-col.is-highlighted strong,
+.hiw-spec-col.is-selected strong {
+  color: var(--accent);
+}
+
+.hiw-spec-col span {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.hiw-spec-drawer {
+  margin-top: 18px;
+  padding: 20px 24px;
+  background: #0a0c0e;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+}
+
+.hiw-spec-drawer[hidden] {
+  display: none;
+}
+
+.hiw-drawer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.hiw-drawer-kicker {
+  display: block;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+
+.hiw-drawer-file {
+  font-family: var(--mono);
+  font-size: 15px;
+  color: var(--fg);
+}
+
+.hiw-drawer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hiw-drawer-actions .is-copied {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.hiw-drawer-close {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.hiw-drawer-close:hover {
+  color: var(--fg);
+  border-color: rgba(244, 243, 239, 0.45);
+}
+
+.hiw-drawer-summary {
+  margin: 0 0 14px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--body);
+}
+
+.hiw-drawer-code {
+  margin: 0;
+  padding: 14px 16px;
+  background: #111317;
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--fg);
+}
+
+.hiw-hint {
+  margin: 16px 0 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hiw-flow-line {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}
+
+/* Section 4: Multi-Harness Matrix Diptych */
 .section-harnesses {
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -1574,6 +1972,33 @@ h3 {
   .wf-arrow {
     transform: rotate(90deg);
   }
+  .hiw-board {
+    padding: 44px 24px 36px;
+    background-image: linear-gradient(to bottom, rgba(244, 243, 239, 0.03) 1px, transparent 1px);
+    background-size: 100% 180px;
+  }
+  .hiw-pipeline {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .hiw-arrow-h {
+    padding-top: 0;
+    transform: rotate(90deg);
+  }
+  .hiw-up-row {
+    grid-template-columns: 1fr;
+  }
+  .hiw-up-spacer,
+  .hiw-up-cell:not([data-hiw-up="dispatch"]) {
+    display: none;
+  }
+  .hiw-spec-cols {
+    grid-template-columns: 1fr;
+  }
+  .hiw-spec-col + .hiw-spec-col {
+    border-left: 0;
+    border-top: 1px solid #232730;
+  }
   .diptych-grid {
     grid-template-columns: 1fr;
   }
@@ -1607,6 +2032,15 @@ h3 {
 @media (max-width: 720px) {
   .container {
     padding: 0 20px;
+  }
+  .hiw-board {
+    padding: 38px 16px 32px;
+  }
+  .hiw-focal-square {
+    top: -8px;
+    right: -8px;
+    width: 18px;
+    height: 18px;
   }
   .site-nav,
   .header-actions .btn-outline {

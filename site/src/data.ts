@@ -235,3 +235,72 @@ export const DASHBOARD_LOGS: DashboardLogRow[] = [
     category: "rejected",
   },
 ];
+
+export type HowItWorksStage = "trigger" | "dispatch" | "implement";
+
+export interface HowItWorksSpec {
+  filePath: string;
+  laneLabel: string;
+  summary: string;
+  snippet: string;
+}
+
+export const HOW_IT_WORKS_SPECS: Record<HowItWorksStage, HowItWorksSpec> = {
+  trigger: {
+    filePath: "triggers/github.yaml",
+    laneLabel: "01 · TRIGGER · CLOUDFLARE EDGE",
+    summary:
+      "Verified at the zero-secret Cloudflare edge. Only HMAC verification secrets live in Cloudflare; no repo tokens or vault keys touch the edge.",
+    snippet: `type: webhook
+provider: github
+enabled: true
+description: "GitHub App webhook ingress on Cloudflare (/webhooks/github)"
+auth:
+  type: hmac-sha256
+  secretBinding: GITHUB_WEBHOOK_SECRET`,
+  },
+  dispatch: {
+    filePath: "automations/fix-issue.md",
+    laneLabel: "02 · DISPATCH · GITHUB ACTIONS",
+    summary:
+      "Signed commits on main govern which actors and repos can run. GitHub Actions validates the manifest, gates approvals, and dispatches reference-only inputs.",
+    snippet: `---
+enabled: true
+project: my-app
+runtime: local
+harness: codex
+concurrency: queue
+timeout: 30m
+triggers:
+  - name: github
+    event: issue_labeled
+    label: "autopilot"
+  - manual
+---
+Investigate the requested issue in \`myorg/my-app\`, implement a minimal verified fix,
+run all relevant tests and checks, and open a draft pull request on a \`factory/*\` branch.`,
+  },
+  implement: {
+    filePath: "runtimes/local.yaml",
+    laneLabel: "03 · IMPLEMENT · ISOLATED LINUX VM",
+    summary:
+      "The privileged broker resolves scoped secrets on the VM, drops to nologin osf-agent to run your CLI subscription, scrubs logs, and opens a Draft PR.",
+    snippet: `description: Local isolated Linux VM runtime (OrbStack / Lima)
+location: local
+os: linux
+arch: arm64
+slots: 2
+isolation: vm
+runnerLabels: ["self-hosted", "osf", "local"]
+harnesses:
+  codex:
+    command: "codex"
+    authMode: subscription
+    sandboxMode: workspace-write
+  claude-code:
+    command: "claude"
+    authMode: subscription
+    sandboxMode: workspace-write
+projects: [my-app]`,
+  },
+};
