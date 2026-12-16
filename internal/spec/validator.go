@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	osf "github.com/ifokeev/open-software-factory"
 	"github.com/robfig/cron/v3"
@@ -517,6 +518,32 @@ func ValidateTreeInvariants(tree *FactoryTree) error {
 		}
 		if _, ok := rt.Harnesses[harnessName]; !ok {
 			return fmt.Errorf("automation %q uses harness %q, which is not configured on runtime %q", autoID, harnessName, rtName)
+		}
+		for i, chk := range auto.Checks {
+			if strings.TrimSpace(chk.Command) == "" {
+				return fmt.Errorf("automation %q checks[%d] command must be non-empty", autoID, i)
+			}
+			if chk.Timeout != "" {
+				d, err := time.ParseDuration(chk.Timeout)
+				if err != nil || d <= 0 {
+					return fmt.Errorf("automation %q checks[%d] timeout %q must be a positive duration", autoID, i, chk.Timeout)
+				}
+			}
+		}
+		if auto.Review != nil {
+			revHarness := strings.TrimSpace(auto.Review.Harness)
+			if revHarness == "" {
+				return fmt.Errorf("automation %q review.harness must be non-empty", autoID)
+			}
+			if _, ok := rt.Harnesses[revHarness]; !ok {
+				return fmt.Errorf("automation %q review uses harness %q, which is not configured on runtime %q", autoID, revHarness, rtName)
+			}
+			if auto.Review.Timeout != "" {
+				d, err := time.ParseDuration(auto.Review.Timeout)
+				if err != nil || d <= 0 {
+					return fmt.Errorf("automation %q review.timeout %q must be a positive duration", autoID, auto.Review.Timeout)
+				}
+			}
 		}
 		for i, trig := range auto.Triggers {
 			if trig.Name == "manual" {

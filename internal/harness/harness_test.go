@@ -466,3 +466,49 @@ fi
 		}
 	}
 }
+
+func TestRunShellCheck_ScrubsAndRedacts(t *testing.T) {
+	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "ops_master_secret_must_never_leak")
+	workdir := t.TempDir()
+
+	var out bytes.Buffer
+	res, err := RunShellCheck(context.Background(), ShellCheckRequest{
+		Name:         "env-leak-check",
+		Command:      `printf "OP=%s PROJ=%s\n" "${OP_SERVICE_ACCOUNT_TOKEN:-none}" "${DB_TOKEN:-unset}"`,
+		Workdir:      workdir,
+		Timeout:      5 * time.Second,
+		Env:          map[string]string{"DB_TOKEN": "proj_secret_123456"},
+		SecretsByKey: map[string]string{"DB_TOKEN": "proj_secret_123456"},
+		Output:       &out,
+	})
+	if err != nil {
+		t.Fatalf("RunShellCheck error: %v", err)
+	}
+	if !res.Passed || res.ExitCode != 0 {
+		t.Fatalf("expected check to pass, got %+v", res)
+	}
+	for _, text := range []string{out.String(), res.OutputSnippet} {
+		if strings.Contains(text, "ops_master_secret_must_never_leak") {
+			t.Fatalf("master OP token leaked into check output: %q", text)
+		}
+		if strings.Contains(text, "proj_secret_123456") {
+			t.Fatalf("project secret leaked unredacted: %q", text)
+		}
+		if !strings.Contains(text, "OP=none") || !strings.Contains(text, "[REDACTED:DB_TOKEN]") {
+			t.Fatalf("expected OP=none and [REDACTED:DB_TOKEN], got %q", text)
+		}
+	}
+
+	failRes, err := RunShellCheck(context.Background(), ShellCheckRequest{
+		Name:    "failing-check",
+		Command: "echo boom && exit 3",
+		Workdir: workdir,
+		Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("RunShellCheck failing command unexpected error: %v", err)
+	}
+	if failRes.Passed || failRes.ExitCode != 3 {
+		t.Fatalf("expected exit 3 failure, got %+v", failRes)
+	}
+}

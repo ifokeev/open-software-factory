@@ -61,6 +61,17 @@
       "items": {
         "$ref": "#/$defs/triggerRef"
       }
+    },
+    "checks": {
+      "type": "array",
+      "description": "Optional deterministic post-agent shell checks run as unprivileged `osf-agent` before pushing.",
+      "items": {
+        "$ref": "#/$defs/checkStep"
+      }
+    },
+    "review": {
+      "$ref": "#/$defs/reviewConfig",
+      "description": "Optional read-only cross-harness review pass executed before opening or failing the Draft PR."
     }
   },
   "$defs": {
@@ -105,6 +116,74 @@
           }
         }
       ]
+    },
+    "checkStep": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Shell command shorthand executed via `sh -c` under `osf-agent`."
+        },
+        {
+          "type": "object",
+          "required": [
+            "command"
+          ],
+          "additionalProperties": false,
+          "patternProperties": {
+            "^x-": {}
+          },
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/nonEmptyString",
+              "description": "Optional human-readable check label."
+            },
+            "command": {
+              "$ref": "#/$defs/nonEmptyString",
+              "description": "Shell command executed via `sh -c` inside the target workdir."
+            },
+            "timeout": {
+              "type": "string",
+              "description": "Optional Go duration override for this check (defaults to 10m).",
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
+            },
+            "required": {
+              "type": "boolean",
+              "default": true,
+              "description": "When true (default), non-zero exit aborts push and Draft PR creation."
+            }
+          }
+        }
+      ]
+    },
+    "reviewConfig": {
+      "type": "object",
+      "required": [
+        "harness"
+      ],
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "harness": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Reviewer harness configured in the target runtime's `harnesses` map (run with `read-only` sandbox)."
+        },
+        "prompt": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Optional custom review instructions appended before the captured git diff."
+        },
+        "timeout": {
+          "type": "string",
+          "description": "Optional Go duration override for the review step (defaults to 10m).",
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
+        },
+        "failOnRequestChanges": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, `VERDICT: REQUEST_CHANGES` aborts branch push and Draft PR creation."
+        }
+      }
     }
   }
 }

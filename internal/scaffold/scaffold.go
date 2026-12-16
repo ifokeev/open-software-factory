@@ -31,12 +31,14 @@ type InitOptions struct {
 	Actor       *Actor
 	DetectActor func(context.Context) (*Actor, error)
 	SkipDetect  bool
+	Tools       []string
 }
 
 // InitResult reports files created by InitWithOptions and any auto-populated actor.
 type InitResult struct {
-	Created       []string
-	DetectedActor *Actor
+	Created       []string `json:"created"`
+	Tools         []string `json:"tools,omitempty"`
+	DetectedActor *Actor   `json:"detectedActor,omitempty"`
 }
 
 // DetectGitHubActor queries `gh api user` when the GitHub CLI is installed and authenticated.
@@ -126,6 +128,16 @@ func InitWithOptions(ctx context.Context, targetDir string, opts InitOptions) (*
 		return nil, fmt.Errorf("create target dir: %w", err)
 	}
 
+	var groups toolGroups
+	var resolvedTools []string
+	explicitTools := len(opts.Tools) > 0
+	if explicitTools {
+		groups, resolvedTools, err = resolveToolGroups(opts.Tools)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	var actor *Actor
 	if opts.Actor != nil && opts.Actor.ID > 0 {
 		actor = &Actor{
@@ -154,6 +166,12 @@ func InitWithOptions(ctx context.Context, targetDir string, opts InitOptions) (*
 			return nil
 		}
 		rel := strings.TrimPrefix(path, "template/")
+		if explicitTools && (rel == "AGENTS.md" || rel == ".agents" || strings.HasPrefix(rel, ".agents/")) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		dst := filepath.Join(absDir, rel)
 		if d.IsDir() {
 			return os.MkdirAll(dst, 0o755)
@@ -179,8 +197,25 @@ func InitWithOptions(ctx context.Context, targetDir string, opts InitOptions) (*
 		return nil, fmt.Errorf("write starter template: %w", err)
 	}
 
+	if explicitTools {
+		toolFiles, err := buildToolFiles(groups)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range toolFiles {
+			state, err := writeManagedFile(absDir, f, false)
+			if err != nil {
+				return nil, fmt.Errorf("write tool file %s: %w", f.Rel, err)
+			}
+			if state == "created" || state == "updated" {
+				created = append(created, f.Rel)
+			}
+		}
+	}
+
 	return &InitResult{
 		Created:       created,
+		Tools:         resolvedTools,
 		DetectedActor: actor,
 	}, nil
 }

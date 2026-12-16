@@ -5,20 +5,34 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
-
 	"time"
 
 	"github.com/ifokeev/open-software-factory/internal/bootstrap"
+	"github.com/ifokeev/open-software-factory/internal/completions"
+	"github.com/ifokeev/open-software-factory/internal/dashboard"
+	"github.com/ifokeev/open-software-factory/internal/doctor"
 	"github.com/ifokeev/open-software-factory/internal/harness"
+	"github.com/ifokeev/open-software-factory/internal/mcp"
 	"github.com/ifokeev/open-software-factory/internal/scaffold"
+	"github.com/ifokeev/open-software-factory/internal/selfupdate"
 	"github.com/ifokeev/open-software-factory/internal/spec"
 	"github.com/ifokeev/open-software-factory/internal/status"
 )
 
 var version = "dev"
+
+type multiStringFlag []string
+
+func (m *multiStringFlag) String() string { return strings.Join(*m, ",") }
+func (m *multiStringFlag) Set(v string) error {
+	*m = append(*m, v)
+	return nil
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -28,56 +42,77 @@ func main() {
 }
 
 func run(args []string) error {
+	return runWithWriters(args, os.Stdin, os.Stdout)
+}
+
+func runWithWriters(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		printUsage()
+		printUsageTo(stdout)
 		return fmt.Errorf("subcommand required")
 	}
 
 	switch args[0] {
 	case "init":
-		return cmdInit(args[1:])
+		return cmdInit(args[1:], stdout)
+	case "upgrade":
+		return cmdUpgrade(args[1:], stdout)
 	case "validate":
-		return cmdValidate(args[1:])
+		return cmdValidate(args[1:], stdout)
 	case "compile":
-		return cmdCompile(args[1:])
+		return cmdCompile(args[1:], stdout)
+	case "doctor":
+		return cmdDoctor(args[1:], stdout)
 	case "resolve-dispatch":
-		return cmdResolveDispatch(args[1:])
+		return cmdResolveDispatch(args[1:], stdout)
 	case "status":
-		return cmdStatus(args[1:])
+		return cmdStatus(args[1:], stdout)
 	case "harnesses":
-		return cmdHarnesses(args[1:])
+		return cmdHarnesses(args[1:], stdout)
 	case "runtime":
-		return cmdRuntime(args[1:])
+		return cmdRuntime(args[1:], stdout)
+	case "dashboard":
+		return cmdDashboard(args[1:], stdout)
+	case "mcp":
+		return cmdMCP(args[1:], stdin, stdout)
+	case "update":
+		return cmdUpdate(args[1:], stdout)
+	case "completions":
+		return cmdCompletions(args[1:], stdout)
+	case "__complete":
+		return cmdComplete(args[1:], stdout)
 	case "version", "--version", "-v":
-		fmt.Printf("osf %s (%s)\n", version, spec.SchemaVersion)
-		return nil
+		return cmdVersion(args[1:], stdout)
 	case "help", "--help", "-h":
-		printUsage()
-		return nil
+		return cmdHelp(args[1:], stdout)
 	default:
-		printUsage()
+		printUsageTo(stdout)
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
 }
 
-func printUsage() {
-	fmt.Print(`Open Software Factory CLI (osfs/0.1)
+func printUsageTo(w io.Writer) {
+	fmt.Fprint(w, `Open Software Factory CLI (osfs/0.1)
 
 Usage:
-  osf init [dir] [--force] [--no-gh-detect]  Scaffold a new starter factory repository
-  osf validate [dir]                       Validate factory.yaml, secrets, triggers, runtimes, automations, and skills
-  osf compile [dir] [--out manifest.json]  Compile deterministic routes & UTC crons for Cloudflare
-  osf status [dir] [flags]                 Show automations, 24h UTC schedule, recent runs, and optional runtime health
-  osf harnesses [--json]                   List all built-in coding agent harness adapters & aliases
-  osf resolve-dispatch [flags]             Validate workflow_dispatch inputs and output execution plan
-  osf runtime bootstrap <name> [flags]     Commission an isolated Linux VM runtime over SSH/Orb/Lima
-  osf runtime status <name> [flags]        Check runtime policy SHA-256 drift and runner health
-  osf runtime revoke <name> [flags]        Deregister runner and wipe /etc/osf credentials on a VM
-  osf version                              Print CLI and spec version
+  osf init [dir] [--force] [--no-gh-detect] [--tool <list>] [--json]  Scaffold a starter factory repo
+  osf upgrade [dir] [--tool <list>] [--workflows] [--dry-run] [--json]  Refresh bundled skills, rules & workflows
+  osf validate [dir] [--json]                                          Validate factory.yaml, triggers, runtimes, automations & skills
+  osf compile [dir] [--out manifest.json] [--json]                     Compile deterministic routes & UTC crons for Cloudflare
+  osf doctor [all|secrets|providers|ingress|runtimes] [dir] [flags]    Run read-only, value-free preflight diagnostics
+  osf status [dir] [flags]                                             Show automations, 24h UTC schedule, recent runs & runtime health
+  osf harnesses [--json]                                               List all built-in coding agent harness adapters & aliases
+  osf resolve-dispatch [flags]                                         Validate workflow_dispatch inputs and print execution plan
+  osf runtime <bootstrap|status|revoke> <name> [flags]                 Commission, inspect, or revoke an isolated Linux VM runtime
+  osf dashboard [dir] [--host 127.0.0.1] [--port 8787] [--no-github]   Serve local read-only Web dashboard
+  osf mcp [dir]                                                        Run read-only stdio JSON-RPC 2.0 MCP server
+  osf update [--check] [--version tag] [--include-runner] [--json]     Self-update osf with checksum verification
+  osf completions <bash|zsh|fish>                                      Generate shell completion script
+  osf version [--json]                                                 Print CLI and spec version
+  osf help [command] [--json]                                          Show help or machine-readable JSON CLI schema
 `)
 }
 
-// normalizeArgs allows flags to appear after a positional directory argument (standard CLI UX).
+// normalizeArgs allows flags to appear after positional arguments (standard CLI UX).
 func normalizeArgs(args []string, valuedFlags map[string]bool) []string {
 	var flags, pos []string
 	for i := 0; i < len(args); i++ {
@@ -96,12 +131,41 @@ func normalizeArgs(args []string, valuedFlags map[string]bool) []string {
 	return append(flags, pos...)
 }
 
-func cmdInit(args []string) error {
+func writeJSON(w io.Writer, v any) error {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(w, string(raw))
+	return err
+}
+
+func cmdVersion(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "Emit version as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *asJSON {
+		return writeJSON(stdout, map[string]string{
+			"name":          "osf",
+			"version":       version,
+			"schemaVersion": spec.SchemaVersion,
+		})
+	}
+	fmt.Fprintf(stdout, "osf %s (%s)\n", version, spec.SchemaVersion)
+	return nil
+}
+
+func cmdInit(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	force := fs.Bool("force", false, "Overwrite files in a non-empty target directory")
 	dirFlag := fs.String("dir", "", "Target directory (optional positional alternative)")
 	noGHDetect := fs.Bool("no-gh-detect", false, "Skip auto-detecting github.allowedActorIds via gh CLI")
-	if err := fs.Parse(normalizeArgs(args, map[string]bool{"dir": true})); err != nil {
+	asJSON := fs.Bool("json", false, "Emit init result as JSON")
+	var tools multiStringFlag
+	fs.Var(&tools, "tool", "AI coding tool target(s) to scaffold rules/skills for")
+	if err := fs.Parse(normalizeArgs(args, map[string]bool{"dir": true, "tool": true})); err != nil {
 		return err
 	}
 	target := "."
@@ -114,30 +178,89 @@ func cmdInit(args []string) error {
 	res, err := scaffold.InitWithOptions(context.Background(), target, scaffold.InitOptions{
 		Force:      *force,
 		SkipDetect: *noGHDetect,
+		Tools:      tools,
 	})
 	if err != nil {
 		return err
 	}
+
 	abs, _ := filepath.Abs(target)
-	fmt.Printf("Initialized factory starter in %s (%d files):\n", abs, len(res.Created))
+	if *asJSON {
+		return writeJSON(stdout, map[string]any{
+			"factoryDir":    abs,
+			"created":       res.Created,
+			"tools":         res.Tools,
+			"detectedActor": res.DetectedActor,
+		})
+	}
+
+	fmt.Fprintf(stdout, "Initialized factory starter in %s (%d files):\n", abs, len(res.Created))
 	for _, f := range res.Created {
-		fmt.Printf("  - %s\n", f)
+		fmt.Fprintf(stdout, "  - %s\n", f)
 	}
 	if res.DetectedActor != nil {
 		if res.DetectedActor.Login != "" {
-			fmt.Printf("Populated github.allowedActorIds with %d (%s) via gh CLI.\n", res.DetectedActor.ID, res.DetectedActor.Login)
+			fmt.Fprintf(stdout, "Populated github.allowedActorIds with %d (%s) via gh CLI.\n", res.DetectedActor.ID, res.DetectedActor.Login)
 		} else {
-			fmt.Printf("Populated github.allowedActorIds with %d via gh CLI.\n", res.DetectedActor.ID)
+			fmt.Fprintf(stdout, "Populated github.allowedActorIds with %d via gh CLI.\n", res.DetectedActor.ID)
 		}
 	} else {
-		fmt.Println("Note: replace placeholder github.allowedActorIds (12345) in factory.yaml with your numeric GitHub ID (`gh api user --jq .id`).")
+		fmt.Fprintln(stdout, "Note: replace placeholder github.allowedActorIds (12345) in factory.yaml with your numeric GitHub ID (`gh api user --jq .id`).")
 	}
 	return nil
 }
 
-func cmdValidate(args []string) error {
+func cmdUpgrade(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
+	factoryDir := fs.String("factory-dir", "", "Path to existing factory repository root")
+	workflows := fs.Bool("workflows", false, "Refresh starter .github/workflows/*.yml files from template")
+	force := fs.Bool("force", false, "Overwrite AGENTS.md if it already exists")
+	dryRun := fs.Bool("dry-run", false, "Show files that would be created or updated without writing")
+	asJSON := fs.Bool("json", false, "Emit upgrade result as JSON")
+	var tools multiStringFlag
+	fs.Var(&tools, "tool", "Tool target(s) to install or refresh")
+
+	if err := fs.Parse(normalizeArgs(args, map[string]bool{"factory-dir": true, "tool": true})); err != nil {
+		return err
+	}
+	dir := "."
+	if *factoryDir != "" {
+		dir = *factoryDir
+	} else if fs.NArg() > 0 {
+		dir = fs.Arg(0)
+	}
+
+	res, err := scaffold.Upgrade(dir, scaffold.UpgradeOptions{
+		Tools:     tools,
+		Workflows: *workflows,
+		Force:     *force,
+		DryRun:    *dryRun,
+	})
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return writeJSON(stdout, res)
+	}
+	prefix := "Upgraded"
+	if res.DryRun {
+		prefix = "[dry-run] Upgrade plan for"
+	}
+	fmt.Fprintf(stdout, "%s %s: %d created, %d updated, %d unchanged\n",
+		prefix, res.FactoryDir, len(res.Created), len(res.Updated), len(res.Unchanged))
+	for _, f := range res.Created {
+		fmt.Fprintf(stdout, "  + %s\n", f)
+	}
+	for _, f := range res.Updated {
+		fmt.Fprintf(stdout, "  ~ %s\n", f)
+	}
+	return nil
+}
+
+func cmdValidate(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
+	asJSON := fs.Bool("json", false, "Emit validation summary as JSON")
+	if err := fs.Parse(normalizeArgs(args, nil)); err != nil {
 		return err
 	}
 	dir := "."
@@ -148,7 +271,20 @@ func cmdValidate(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Valid %s factory %q: %d secret providers, %d triggers, %d projects, %d runtimes, %d automations, %d global skills\n",
+	if *asJSON {
+		return writeJSON(stdout, map[string]any{
+			"valid":           true,
+			"schemaVersion":   tree.Factory.SchemaVersion,
+			"factoryName":     tree.Factory.Name,
+			"secretProviders": len(tree.Factory.SecretProviders),
+			"triggers":        len(tree.Triggers),
+			"projects":        len(tree.Factory.Projects),
+			"runtimes":        len(tree.Runtimes),
+			"automations":     len(tree.Automations),
+			"skills":          len(tree.Skills),
+		})
+	}
+	fmt.Fprintf(stdout, "Valid %s factory %q: %d secret providers, %d triggers, %d projects, %d runtimes, %d automations, %d global skills\n",
 		tree.Factory.SchemaVersion,
 		tree.Factory.Name,
 		len(tree.Factory.SecretProviders),
@@ -161,9 +297,10 @@ func cmdValidate(args []string) error {
 	return nil
 }
 
-func cmdCompile(args []string) error {
+func cmdCompile(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("compile", flag.ContinueOnError)
 	outPath := fs.String("out", "-", "Output manifest path ('-' writes to stdout)")
+	asJSON := fs.Bool("json", false, "Emit compile result summary as JSON when --out is a file")
 	if err := fs.Parse(normalizeArgs(args, map[string]bool{"out": true})); err != nil {
 		return err
 	}
@@ -186,7 +323,7 @@ func cmdCompile(args []string) error {
 	raw = append(raw, '\n')
 
 	if *outPath == "-" {
-		_, err := os.Stdout.Write(raw)
+		_, err := stdout.Write(raw)
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(*outPath), 0o755); err != nil {
@@ -195,11 +332,72 @@ func cmdCompile(args []string) error {
 	if err := os.WriteFile(*outPath, raw, 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("Compiled %d routes and %d cronJobs to %s\n", len(manifest.Routes), len(manifest.CronJobs), *outPath)
+	if *asJSON {
+		return writeJSON(stdout, map[string]any{
+			"compiled":   true,
+			"outPath":    *outPath,
+			"routes":     len(manifest.Routes),
+			"cronJobs":   len(manifest.CronJobs),
+			"specSha256": manifest.SpecSHA256,
+		})
+	}
+	fmt.Fprintf(stdout, "Compiled %d routes and %d cronJobs to %s\n", len(manifest.Routes), len(manifest.CronJobs), *outPath)
 	return nil
 }
 
-func cmdResolveDispatch(args []string) error {
+func cmdDoctor(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	factoryDir := fs.String("factory-dir", "", "Path to factory repository root")
+	manifestPath := fs.String("manifest", "", "Optional compiled manifest.json path to verify parity against")
+	probe := fs.Bool("probe", false, "Execute read-only live auth probes for CLI secret providers")
+	asJSON := fs.Bool("json", false, "Emit doctor report as JSON")
+
+	valued := map[string]bool{"factory-dir": true, "manifest": true}
+	if err := fs.Parse(normalizeArgs(args, valued)); err != nil {
+		return err
+	}
+
+	scope := doctor.ScopeAll
+	dir := "."
+	if fs.NArg() > 0 {
+		first := fs.Arg(0)
+		if parsedScope, scopeErr := doctor.ParseScope(first); scopeErr == nil {
+			scope = parsedScope
+			if fs.NArg() > 1 {
+				dir = fs.Arg(1)
+			}
+		} else {
+			dir = first
+		}
+	}
+	if *factoryDir != "" {
+		dir = *factoryDir
+	}
+
+	rep, err := doctor.Run(context.Background(), doctor.Options{
+		FactoryDir:     dir,
+		Scope:          scope,
+		ManifestPath:   *manifestPath,
+		ProbeProviders: *probe,
+	})
+	if err != nil {
+		return err
+	}
+
+	if *asJSON {
+		if err := writeJSON(stdout, rep); err != nil {
+			return err
+		}
+	} else {
+		doctor.FormatTable(stdout, rep)
+	}
+	if !rep.Summary.OK {
+		return fmt.Errorf("doctor reported %d failing check(s)", rep.Summary.Fail)
+	}
+	return nil
+}
+
+func cmdResolveDispatch(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("resolve-dispatch", flag.ContinueOnError)
 	factoryDir := fs.String("factory-dir", ".", "Path to factory repository root")
 	automationID := fs.String("automation", "", "Automation ID (from automations/<id>.md)")
@@ -269,15 +467,10 @@ func cmdResolveDispatch(args []string) error {
 		}
 	}
 
-	out, err := json.MarshalIndent(plan, "", "  ")
-	if err != nil {
-		return err
-	}
-	fmt.Println(string(out))
-	return nil
+	return writeJSON(stdout, plan)
 }
 
-func cmdStatus(args []string) error {
+func cmdStatus(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	factoryDir := fs.String("factory-dir", "", "Path to factory repository root (defaults to positional dir or '.')")
 	controlRepo := fs.String("control-repo", "", "Control GitHub repository (owner/name, auto-detected from git origin when omitted)")
@@ -326,23 +519,17 @@ func cmdStatus(args []string) error {
 	}
 
 	if *asJSON {
-		raw, err := json.MarshalIndent(rep, "", "  ")
-		if err != nil {
-			return err
-		}
-		fmt.Println(string(raw))
-		return nil
+		return writeJSON(stdout, rep)
 	}
-	status.FormatTable(os.Stdout, rep, time.Now().UTC())
+	status.FormatTable(stdout, rep, time.Now().UTC())
 	return nil
 }
 
-func cmdRuntime(args []string) error {
+func cmdRuntime(args []string, stdout io.Writer) error {
 	if len(args) < 2 {
 		return fmt.Errorf("usage: osf runtime <bootstrap|status|revoke> <runtime-name> [flags]")
 	}
 	sub := args[0]
-	// Support `<subcommand> <name> [flags]` cleanly with Go's flag package by ensuring name comes first or via flags.
 	rest := args[1:]
 	var runtimeName string
 	var flagArgs []string
@@ -359,17 +546,17 @@ func cmdRuntime(args []string) error {
 
 	switch sub {
 	case "bootstrap":
-		return cmdRuntimeBootstrap(runtimeName, flagArgs)
+		return cmdRuntimeBootstrap(runtimeName, flagArgs, stdout)
 	case "status":
-		return cmdRuntimeStatus(runtimeName, flagArgs)
+		return cmdRuntimeStatus(runtimeName, flagArgs, stdout)
 	case "revoke":
-		return cmdRuntimeRevoke(runtimeName, flagArgs)
+		return cmdRuntimeRevoke(runtimeName, flagArgs, stdout)
 	default:
 		return fmt.Errorf("unknown runtime subcommand %q (expected bootstrap, status, revoke)", sub)
 	}
 }
 
-func cmdRuntimeBootstrap(runtimeName string, args []string) error {
+func cmdRuntimeBootstrap(runtimeName string, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("runtime bootstrap", flag.ContinueOnError)
 	factoryDir := fs.String("factory-dir", ".", "Path to factory repository root")
 	controlRepo := fs.String("control-repo", "", "Control GitHub repository (owner/name)")
@@ -382,6 +569,7 @@ func cmdRuntimeBootstrap(runtimeName string, args []string) error {
 	skipAuth := fs.Bool("skip-harness-auth", false, "Skip non-interactive harness auth checks under osf-agent")
 	reauth := fs.Bool("reauth", false, "Re-run harness auth login (where supported) under osf-agent")
 	dryRun := fs.Bool("dry-run", false, "Print bootstrap plan without modifying the target VM")
+	asJSON := fs.Bool("json", false, "Emit bootstrap result as JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -431,26 +619,31 @@ func cmdRuntimeBootstrap(runtimeName string, args []string) error {
 		return err
 	}
 
+	if *asJSON {
+		return writeJSON(stdout, res)
+	}
+
 	mode := "Bootstrapped"
 	if *dryRun {
 		mode = "[dry-run] Bootstrap plan for"
 	}
-	fmt.Printf("%s runtime %q via %s (%s)\n", mode, runtimeName, res.Transport, res.Target)
-	fmt.Printf("  Policy SHA-256: %s\n", res.PolicySHA256)
+	fmt.Fprintf(stdout, "%s runtime %q via %s (%s)\n", mode, runtimeName, res.Transport, res.Target)
+	fmt.Fprintf(stdout, "  Policy SHA-256: %s\n", res.PolicySHA256)
 	for i, step := range res.Steps {
-		fmt.Printf("  %d. %s\n", i+1, step)
+		fmt.Fprintf(stdout, "  %d. %s\n", i+1, step)
 	}
 	for _, chk := range res.ChecksPassed {
-		fmt.Printf("  [PASS] %s\n", chk)
+		fmt.Fprintf(stdout, "  [PASS] %s\n", chk)
 	}
 	return nil
 }
 
-func cmdRuntimeStatus(runtimeName string, args []string) error {
+func cmdRuntimeStatus(runtimeName string, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("runtime status", flag.ContinueOnError)
 	factoryDir := fs.String("factory-dir", ".", "Path to factory repository root")
 	hostOverride := fs.String("host", "", "Explicit SSH host or IP override")
 	tfDir := fs.String("tf-dir", "", "Terraform/OpenTofu directory for reading ssh_host output")
+	asJSON := fs.Bool("json", false, "Emit runtime status as JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -472,6 +665,9 @@ func cmdRuntimeStatus(runtimeName string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *asJSON {
+		return writeJSON(stdout, rep)
+	}
 	authDisplay := rep.CodexAuth
 	if len(rep.HarnessAuth) > 0 {
 		parts := make([]string, 0, len(rep.HarnessAuth))
@@ -480,47 +676,18 @@ func cmdRuntimeStatus(runtimeName string, args []string) error {
 		}
 		authDisplay = strings.Join(parts, ", ")
 	}
-	fmt.Printf("Runtime %s (%s):\n  Policy in sync: %v (expected=%s remote=%s)\n  Runner service: %s\n  Harness auth:   %s\n",
+	fmt.Fprintf(stdout, "Runtime %s (%s):\n  Policy in sync: %v (expected=%s remote=%s)\n  Runner service: %s\n  Harness auth:   %s\n",
 		rep.RuntimeName, rep.Target, rep.PolicyInSync, rep.ExpectedSHA, rep.RemoteSHA, rep.RunnerService, authDisplay)
 	return nil
 }
 
-func cmdHarnesses(args []string) error {
-	fs := flag.NewFlagSet("harnesses", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "Emit harness catalog as JSON")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	catalog := harness.Catalog()
-	if *asJSON {
-		raw, err := json.MarshalIndent(catalog, "", "  ")
-		if err != nil {
-			return err
-		}
-		fmt.Println(string(raw))
-		return nil
-	}
-	fmt.Printf("%-14s %-10s %-26s %s\n", "ADAPTER", "BINARY", "ALIASES", "DESCRIPTION")
-	for _, info := range catalog {
-		bin := info.DefaultCommand
-		if bin == "" {
-			bin = "<command>"
-		}
-		aliases := "-"
-		if len(info.Aliases) > 0 {
-			aliases = strings.Join(info.Aliases, ", ")
-		}
-		fmt.Printf("%-14s %-10s %-26s %s\n", info.Name, bin, aliases, info.Description)
-	}
-	return nil
-}
-
-func cmdRuntimeRevoke(runtimeName string, args []string) error {
+func cmdRuntimeRevoke(runtimeName string, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("runtime revoke", flag.ContinueOnError)
 	factoryDir := fs.String("factory-dir", ".", "Path to factory repository root")
 	hostOverride := fs.String("host", "", "Explicit SSH host or IP override")
 	tfDir := fs.String("tf-dir", "", "Terraform/OpenTofu directory for reading ssh_host output")
 	dryRun := fs.Bool("dry-run", false, "Print revoke plan without mutating VM")
+	asJSON := fs.Bool("json", false, "Emit revoke plan as JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -542,8 +709,160 @@ func cmdRuntimeRevoke(runtimeName string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *asJSON {
+		return writeJSON(stdout, map[string]any{
+			"runtime": runtimeName,
+			"dryRun":  *dryRun,
+			"steps":   steps,
+		})
+	}
 	for i, s := range steps {
-		fmt.Printf("  %d. %s\n", i+1, s)
+		fmt.Fprintf(stdout, "  %d. %s\n", i+1, s)
+	}
+	return nil
+}
+
+func cmdHarnesses(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("harnesses", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "Emit harness catalog as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	catalog := harness.Catalog()
+	if *asJSON {
+		return writeJSON(stdout, catalog)
+	}
+	fmt.Fprintf(stdout, "%-14s %-10s %-26s %s\n", "ADAPTER", "BINARY", "ALIASES", "DESCRIPTION")
+	for _, info := range catalog {
+		bin := info.DefaultCommand
+		if bin == "" {
+			bin = "<command>"
+		}
+		aliases := "-"
+		if len(info.Aliases) > 0 {
+			aliases = strings.Join(info.Aliases, ", ")
+		}
+		fmt.Fprintf(stdout, "%-14s %-10s %-26s %s\n", info.Name, bin, aliases, info.Description)
+	}
+	return nil
+}
+
+func cmdDashboard(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("dashboard", flag.ContinueOnError)
+	factoryDir := fs.String("factory-dir", "", "Path to factory repository root")
+	controlRepo := fs.String("control-repo", "", "Control GitHub repository (owner/name)")
+	host := fs.String("host", "127.0.0.1", "Bind host (loopback enforced unless --allow-remote)")
+	port := fs.Int("port", 8787, "TCP port to listen on")
+	allowRemote := fs.Bool("allow-remote", false, "Allow binding non-loopback host")
+	noGitHub := fs.Bool("no-github", false, "Skip GitHub Actions API queries")
+
+	valued := map[string]bool{"factory-dir": true, "control-repo": true, "host": true, "port": true}
+	if err := fs.Parse(normalizeArgs(args, valued)); err != nil {
+		return err
+	}
+	dir := "."
+	if *factoryDir != "" {
+		dir = *factoryDir
+	} else if fs.NArg() > 0 {
+		dir = fs.Arg(0)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	return dashboard.Serve(ctx, dashboard.Options{
+		FactoryDir:  dir,
+		ControlRepo: *controlRepo,
+		Host:        *host,
+		Port:        *port,
+		AllowRemote: *allowRemote,
+		NoGitHub:    *noGitHub,
+		Ready: func(url string) {
+			fmt.Fprintf(stdout, "Open Software Factory local dashboard (read-only): %s\nPress Ctrl+C to stop.\n", url)
+		},
+	})
+}
+
+func cmdMCP(args []string, stdin io.Reader, stdout io.Writer) error {
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	if err := fs.Parse(normalizeArgs(args, nil)); err != nil {
+		return err
+	}
+	dir := "."
+	if fs.NArg() > 0 {
+		dir = fs.Arg(0)
+	}
+	return mcp.Serve(context.Background(), stdin, stdout, mcp.Options{
+		FactoryDir: dir,
+		Version:    version,
+	})
+}
+
+func cmdUpdate(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("update", flag.ContinueOnError)
+	checkOnly := fs.Bool("check", false, "Check latest release without replacing binaries")
+	targetVersion := fs.String("version", "latest", "Release version tag to install")
+	repo := fs.String("repo", selfupdate.DefaultRepo, "GitHub release repository")
+	includeRunner := fs.Bool("include-runner", false, "Also update sibling osf-run if present next to osf")
+	asJSON := fs.Bool("json", false, "Emit update status as JSON")
+
+	valued := map[string]bool{"version": true, "repo": true}
+	if err := fs.Parse(normalizeArgs(args, valued)); err != nil {
+		return err
+	}
+
+	res, err := selfupdate.Run(selfupdate.Options{
+		CurrentVersion: version,
+		TargetVersion:  *targetVersion,
+		Repo:           *repo,
+		IncludeRunner:  *includeRunner,
+		CheckOnly:      *checkOnly,
+		Token:          os.Getenv("GH_TOKEN"),
+	})
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return writeJSON(stdout, res)
+	}
+	if res.UpToDate {
+		fmt.Fprintf(stdout, "osf is already up to date (%s).\n", res.CurrentVersion)
+		return nil
+	}
+	if res.CheckOnly {
+		fmt.Fprintf(stdout, "Update available: current=%s latest=%s (%s/%s)\n",
+			res.CurrentVersion, res.LatestVersion, res.OS, res.Arch)
+		return nil
+	}
+	fmt.Fprintf(stdout, "Updated osf to %s:\n", res.LatestVersion)
+	for _, p := range res.Updated {
+		fmt.Fprintf(stdout, "  - %s\n", p)
+	}
+	return nil
+}
+
+func cmdCompletions(args []string, stdout io.Writer) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: osf completions <bash|zsh|fish>")
+	}
+	script, err := completions.Generate(args[0])
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(stdout, script)
+	return err
+}
+
+func cmdComplete(args []string, stdout io.Writer) error {
+	if len(args) == 0 {
+		return nil
+	}
+	dir := "."
+	if len(args) > 1 && args[1] != "" {
+		dir = args[1]
+	}
+	for _, c := range completions.DynamicCandidates(args[0], dir) {
+		fmt.Fprintln(stdout, c)
 	}
 	return nil
 }

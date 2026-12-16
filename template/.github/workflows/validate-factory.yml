@@ -31,5 +31,8 @@ jobs:
       - name: Validate osfs/0.1 specification
         run: osf validate .
 
+      - name: Scan for plaintext credentials
+        run: osf doctor secrets .
+
       - name: Compile deterministic manifest.json
         run: osf compile . --out /tmp/manifest.json

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ifokeev/open-software-factory/internal/doctor"
 	"github.com/ifokeev/open-software-factory/internal/githubapp"
 	"github.com/ifokeev/open-software-factory/internal/harness"
 	"github.com/ifokeev/open-software-factory/internal/policy"
@@ -563,5 +564,88 @@ CONFIDENTIAL_SKILL_BODY
 		if strings.Contains(rawStr, forbidden) {
 			t.Fatalf("manifest leaked forbidden sensitive token %q:\n%s", forbidden, rawStr)
 		}
+	}
+}
+
+func TestSecurity_DoctorNeverLeaksPlaintextSecrets(t *testing.T) {
+	dir := t.TempDir()
+	leakedPAT := "ghp_AdvSecurityProbeToken9988776655443322"
+	_ = os.WriteFile(filepath.Join(dir, "factory.yaml"), []byte(`schemaVersion: "osfs/0.1"
+name: adv-sec
+github:
+  allowedActorIds: [2017148]
+  branchPrefix: "factory/"
+  draftPrOnly: true
+projects:
+  app:
+    repo: "myorg/app"
+    defaultRuntime: local
+    secrets:
+      PAT: "`+leakedPAT+`"
+defaults:
+  harness: codex
+  timeout: 30m
+  maxConcurrentRuns: 1
+`), 0o644)
+
+	rep, err := doctor.Run(context.Background(), doctor.Options{
+		FactoryDir: dir,
+		Scope:      doctor.ScopeSecrets,
+	})
+	if err != nil {
+		t.Fatalf("doctor.Run: %v", err)
+	}
+	if rep.Summary.OK || rep.Summary.Fail == 0 {
+		t.Fatalf("expected secret failure in doctor report: %+v", rep)
+	}
+	raw, _ := json.Marshal(rep)
+	var text bytes.Buffer
+	doctor.FormatTable(&text, rep)
+	if strings.Contains(string(raw), leakedPAT) || strings.Contains(text.String(), leakedPAT) {
+		t.Fatal("doctor leaked raw secret value into diagnostic output")
+	}
+}
+
+func TestSecurity_ChecksAndReviewPolicyEnforcement(t *testing.T) {
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", "master-app-key-must-never-leak-to-check")
+	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "ops-master-token-must-never-leak")
+
+	var out bytes.Buffer
+	res, err := harness.RunShellCheck(context.Background(), harness.ShellCheckRequest{
+		Name:         "audit-env",
+		Command:      `printf "KEY=%s OP=%s APP=%s\n" "${GITHUB_APP_PRIVATE_KEY:-clean}" "${OP_SERVICE_ACCOUNT_TOKEN:-clean}" "${APP_SECRET:-unset}"`,
+		Workdir:      t.TempDir(),
+		Timeout:      5 * time.Second,
+		Env:          map[string]string{"APP_SECRET": "app_scoped_secret_987"},
+		SecretsByKey: map[string]string{"APP_SECRET": "app_scoped_secret_987"},
+		Output:       &out,
+	})
+	if err != nil {
+		t.Fatalf("RunShellCheck: %v", err)
+	}
+	if !res.Passed {
+		t.Fatalf("expected RunShellCheck to pass: %+v", res)
+	}
+	if !strings.Contains(res.OutputSnippet, "KEY=clean OP=clean APP=[REDACTED:APP_SECRET]") {
+		t.Fatalf("unexpected scrubbed check output: %q", res.OutputSnippet)
+	}
+
+	// Host-immutable runner policy must deny unauthorized cross-harness reviewer invocations too.
+	pol := &spec.RunnerPolicy{
+		SchemaVersion:    spec.SchemaVersion,
+		RuntimeName:      "local",
+		AllowedRepos:     []string{"myorg/app"},
+		AllowedActorIds:  []int64{2017148},
+		AllowedHarnesses: map[string]string{"codex": "codex"},
+		WorkdirRoot:      "/var/lib/osf/work",
+	}
+	if err := policy.VerifyRun(pol, policy.RunCheckRequest{
+		Repo:        "myorg/app",
+		ActorID:     2017148,
+		HarnessName: "claude-code",
+		Command:     "claude",
+		Workdir:     "/var/lib/osf/work/job-1/repo",
+	}); err == nil {
+		t.Fatal("expected VerifyRun to deny unlisted reviewer harness")
 	}
 }
