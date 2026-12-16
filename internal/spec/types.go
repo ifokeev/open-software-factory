@@ -191,17 +191,69 @@ type SSHConfig struct {
 
 // Automation represents automations/<name>.md.
 type Automation struct {
-	ID                  string    `yaml:"-" json:"-"`
-	Enabled             *bool     `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	Project             string    `yaml:"project" json:"project"`
-	Runtime             string    `yaml:"runtime,omitempty" json:"runtime,omitempty"`
-	Harness             string    `yaml:"harness,omitempty" json:"harness,omitempty"`
-	Concurrency         string    `yaml:"concurrency" json:"concurrency"`
-	Timeout             string    `yaml:"timeout,omitempty" json:"timeout,omitempty"`
-	ApprovalEnvironment string    `yaml:"approvalEnvironment,omitempty" json:"approvalEnvironment,omitempty"`
-	TrustCloudflareHMAC bool      `yaml:"trustCloudflareHmac,omitempty" json:"trustCloudflareHmac,omitempty"`
-	Triggers            []Trigger `yaml:"triggers" json:"triggers"`
-	Prompt              string    `yaml:"-" json:"-"`
+	ID                  string            `yaml:"-" json:"-"`
+	Enabled             *bool             `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Project             string            `yaml:"project" json:"project"`
+	Runtime             string            `yaml:"runtime,omitempty" json:"runtime,omitempty"`
+	Harness             string            `yaml:"harness,omitempty" json:"harness,omitempty"`
+	Concurrency         string            `yaml:"concurrency" json:"concurrency"`
+	Timeout             string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	ApprovalEnvironment string            `yaml:"approvalEnvironment,omitempty" json:"approvalEnvironment,omitempty"`
+	TrustCloudflareHMAC bool              `yaml:"trustCloudflareHmac,omitempty" json:"trustCloudflareHmac,omitempty"`
+	Triggers            []Trigger         `yaml:"triggers" json:"triggers"`
+	Checks              []AutomationCheck `yaml:"checks,omitempty" json:"checks,omitempty"`
+	Review              *AutomationReview `yaml:"review,omitempty" json:"review,omitempty"`
+	Prompt              string            `yaml:"-" json:"-"`
+}
+
+// AutomationCheck defines a deterministic post-agent verification step run as osf-agent.
+type AutomationCheck struct {
+	Name     string `yaml:"name,omitempty" json:"name,omitempty"`
+	Command  string `yaml:"command" json:"command"`
+	Timeout  string `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	Required *bool  `yaml:"required,omitempty" json:"required,omitempty"`
+}
+
+// IsRequired returns true unless explicitly set to false.
+func (c AutomationCheck) IsRequired() bool {
+	if c.Required == nil {
+		return true
+	}
+	return *c.Required
+}
+
+// DisplayName returns the check's label or its command when Name is unset.
+func (c AutomationCheck) DisplayName() string {
+	if strings.TrimSpace(c.Name) != "" {
+		return c.Name
+	}
+	return c.Command
+}
+
+// UnmarshalYAML accepts either a shell command string shorthand or {name?, command, timeout?, required?}.
+func (c *AutomationCheck) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		c.Command = strings.TrimSpace(value.Value)
+		return nil
+	}
+	type rawAutomationCheck AutomationCheck
+	var parsed rawAutomationCheck
+	if err := value.Decode(&parsed); err != nil {
+		return err
+	}
+	parsed.Name = strings.TrimSpace(parsed.Name)
+	parsed.Command = strings.TrimSpace(parsed.Command)
+	parsed.Timeout = strings.TrimSpace(parsed.Timeout)
+	*c = AutomationCheck(parsed)
+	return nil
+}
+
+// AutomationReview defines an optional read-only cross-harness review pass before PR creation.
+type AutomationReview struct {
+	Harness              string `yaml:"harness" json:"harness"`
+	Prompt               string `yaml:"prompt,omitempty" json:"prompt,omitempty"`
+	Timeout              string `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	FailOnRequestChanges bool   `yaml:"failOnRequestChanges,omitempty" json:"failOnRequestChanges,omitempty"`
 }
 
 // IsEnabled returns true unless explicitly disabled in frontmatter.

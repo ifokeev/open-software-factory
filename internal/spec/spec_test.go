@@ -603,6 +603,98 @@ Try unknown harness.
 	}
 }
 
+func TestAutomationChecksAndReviewValidation(t *testing.T) {
+	dir := makeValidTree(t)
+	writeFile(t, dir, "runtimes/local.yaml", `description: Local test runner
+location: local
+os: linux
+arch: arm64
+slots: 2
+isolation: vm
+runnerLabels: ["self-hosted", "osf", "local"]
+harnesses:
+  codex:
+    command: "codex"
+    authMode: subscription
+    sandboxMode: workspace-write
+  claude-code:
+    command: "claude"
+    authMode: subscription
+    sandboxMode: workspace-write
+projects: [payments-api]
+`)
+
+	writeFile(t, dir, "automations/fix-issue.md", `---
+enabled: true
+project: payments-api
+concurrency: queue
+checks:
+  - "go test ./..."
+  - name: vet
+    command: "go vet ./..."
+    timeout: 2m
+    required: false
+review:
+  harness: claude-code
+  timeout: 5m
+  failOnRequestChanges: true
+triggers:
+  - manual
+---
+Fix and verify cleanly.
+`)
+
+	tree, err := ValidateDir(dir)
+	if err != nil {
+		t.Fatalf("expected valid checks+review tree, got: %v", err)
+	}
+	auto := tree.Automations["fix-issue"]
+	if len(auto.Checks) != 2 {
+		t.Fatalf("expected 2 checks, got %d", len(auto.Checks))
+	}
+	if auto.Checks[0].Command != "go test ./..." || !auto.Checks[0].IsRequired() {
+		t.Fatalf("unexpected shorthand check[0]: %+v", auto.Checks[0])
+	}
+	if auto.Checks[1].DisplayName() != "vet" || auto.Checks[1].IsRequired() {
+		t.Fatalf("unexpected object check[1]: %+v", auto.Checks[1])
+	}
+	if auto.Review == nil || auto.Review.Harness != "claude-code" || !auto.Review.FailOnRequestChanges {
+		t.Fatalf("unexpected review config: %+v", auto.Review)
+	}
+
+	// Undeclared reviewer harness on the target runtime must fail validation.
+	writeFile(t, dir, "automations/fix-issue.md", `---
+project: payments-api
+concurrency: queue
+review:
+  harness: antigravity
+triggers:
+  - manual
+---
+Fix cleanly.
+`)
+	if _, err := ValidateDir(dir); err == nil {
+		t.Fatal("expected undeclared review harness to fail validation")
+	}
+
+	// Zero check timeout must fail invariant validation.
+	writeFile(t, dir, "automations/fix-issue.md", `---
+project: payments-api
+concurrency: queue
+checks:
+  - name: bad-timeout
+    command: "true"
+    timeout: 0s
+triggers:
+  - manual
+---
+Fix cleanly.
+`)
+	if _, err := ValidateDir(dir); err == nil {
+		t.Fatal("expected 0s check timeout to fail validation")
+	}
+}
+
 func mustRead(t *testing.T, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p)

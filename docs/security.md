@@ -43,7 +43,12 @@ Before launching any harness, `osf-run` enforces `/etc/osf/runner-policy.yaml` (
 All credential providers (`secrets/<id>.yaml`) and optional SOPS-encrypted bundles (`secrets/*.enc.yaml`) live in `secrets/`:
 
 - `osf validate` rejects `.env`, `.key`, `.pem`, `.json`, and plaintext values anywhere in `secrets/` or `triggers/`.
+- `osf doctor secrets .` performs value-free static scanning of `factory.yaml`, `secrets/`, `triggers/`, `runtimes/`, `automations/`, `skills/`, and workflows (never echoing leaked literals), and runs in starter CI (`validate-factory.yml`).
 - Every `secrets/*.enc.yaml` file must contain a top-level `sops:` metadata block and have every leaf value encrypted (`ENC[...]`), preventing unencrypted values from being committed under `secrets/`.
+
+### 1c. Deterministic `checks:`, Read-Only `review:`, & Run Receipts
+
+When an automation declares post-agent `checks:` or a cross-harness `review:`, `osf-run` executes both inside the same `osf-agent` privilege-dropped sandbox (`ScrubMasterEnv` + `RedactingWriter`) without exposing GitHub App tokens or master vault credentials, runs the reviewer harness with `SandboxMode: "read-only"`, aborts before pushing on failing required checks or `REQUEST_CHANGES` (when `failOnRequestChanges: true`), and records a SHA-256 hashed `RunReceipt` (`--receipt-file` + PR provenance).
 
 ### 2. Double-Layer Env Scrubbing & Stream Redaction
 

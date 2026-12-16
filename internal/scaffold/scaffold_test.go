@@ -171,3 +171,76 @@ func TestInitWithOptionsFallbackAndSanitization(t *testing.T) {
 		}
 	})
 }
+
+func TestInitMultiToolAndUpgradePreservesUserConfig(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "multi-tool")
+	res, err := InitWithOptions(context.Background(), dir, InitOptions{
+		SkipDetect: true,
+		Tools:      []string{"claude", "cursor", "codex"},
+	})
+	if err != nil {
+		t.Fatalf("InitWithOptions multi-tool failed: %v", err)
+	}
+
+	for _, rel := range []string{
+		"AGENTS.md",
+		".agents/skills/configure-factory/SKILL.md",
+		".claude/rules/osf.md",
+		".claude/skills/configure-factory/SKILL.md",
+		".cursor/rules/osf.mdc",
+	} {
+		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
+			t.Fatalf("expected %s to exist: %v", rel, err)
+		}
+	}
+	if len(res.Tools) != 3 {
+		t.Fatalf("expected 3 resolved tools, got %v", res.Tools)
+	}
+
+	// Modify user factory.yaml & AGENTS.md, corrupt bundled skill, and verify Upgrade behavior.
+	customFactory := filepath.Join(dir, "factory.yaml")
+	origFactory, _ := os.ReadFile(customFactory)
+	modifiedFactory := string(origFactory) + "\n# user comment preserved\n"
+	_ = os.WriteFile(customFactory, []byte(modifiedFactory), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("# Custom Team AGENTS\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, ".claude", "skills", "configure-factory", "SKILL.md"), []byte("stale"), 0o644)
+
+	dryRes, err := Upgrade(dir, UpgradeOptions{DryRun: true, Workflows: true})
+	if err != nil {
+		t.Fatalf("Upgrade dry-run: %v", err)
+	}
+	if !slices.Contains(dryRes.Updated, ".claude/skills/configure-factory/SKILL.md") {
+		t.Fatalf("expected stale skill in dry-run Updated, got %+v", dryRes)
+	}
+	// Dry run must not mutate disk.
+	staleNow, _ := os.ReadFile(filepath.Join(dir, ".claude", "skills", "configure-factory", "SKILL.md"))
+	if string(staleNow) != "stale" {
+		t.Fatalf("dry-run modified disk: %q", string(staleNow))
+	}
+
+	upRes, err := Upgrade(dir, UpgradeOptions{Workflows: true})
+	if err != nil {
+		t.Fatalf("Upgrade failed: %v", err)
+	}
+	if !slices.Contains(upRes.Updated, ".claude/skills/configure-factory/SKILL.md") {
+		t.Fatalf("expected stale skill in Updated, got %+v", upRes)
+	}
+
+	// User config and non-forced AGENTS.md remain intact.
+	afterFactory, _ := os.ReadFile(customFactory)
+	if string(afterFactory) != modifiedFactory {
+		t.Fatal("Upgrade overwrote user factory.yaml")
+	}
+	afterAgents, _ := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+	if string(afterAgents) != "# Custom Team AGENTS\n" {
+		t.Fatal("Upgrade without --force overwrote AGENTS.md")
+	}
+
+	// Reject unknown tool cleanly.
+	if _, err := InitWithOptions(context.Background(), filepath.Join(t.TempDir(), "bad"), InitOptions{
+		SkipDetect: true,
+		Tools:      []string{"bogus-tool"},
+	}); err == nil {
+		t.Fatal("expected error for unsupported --tool")
+	}
+}

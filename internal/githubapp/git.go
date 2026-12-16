@@ -163,3 +163,42 @@ func (g *GitBroker) ValidateAndPushBranch(
 	}
 	return headSHA, changedFiles, nil
 }
+
+// CaptureDiff returns a bounded git status + unified diff against baseRef for read-only cross-harness review.
+// Output is capped at 64 KiB to stay safely within harness prompt limits.
+func (g *GitBroker) CaptureDiff(ctx context.Context, repoDir, baseRef string) (string, error) {
+	statusOut, err := g.runGit(ctx, "", "-C", repoDir, "status", "--porcelain")
+	if err != nil {
+		return "", err
+	}
+
+	var diffArgs []string
+	if strings.TrimSpace(baseRef) != "" {
+		diffArgs = []string{"-C", repoDir, "diff", "--no-color", baseRef}
+	} else {
+		diffArgs = []string{"-C", repoDir, "diff", "--no-color", "HEAD"}
+	}
+	diffOut, err := g.runGit(ctx, "", diffArgs...)
+	if err != nil {
+		return "", err
+	}
+
+	const maxBytes = 64 * 1024
+	var b strings.Builder
+	if strings.TrimSpace(statusOut) != "" {
+		b.WriteString("### Git Status\n```text\n")
+		b.WriteString(strings.TrimSpace(statusOut))
+		b.WriteString("\n```\n\n")
+	}
+	if strings.TrimSpace(diffOut) != "" {
+		b.WriteString("### Unified Diff\n```diff\n")
+		if len(diffOut) > maxBytes {
+			b.WriteString(diffOut[:maxBytes])
+			b.WriteString("\n... [diff truncated at 64 KiB]")
+		} else {
+			b.WriteString(strings.TrimRight(diffOut, "\n"))
+		}
+		b.WriteString("\n```\n")
+	}
+	return b.String(), nil
+}

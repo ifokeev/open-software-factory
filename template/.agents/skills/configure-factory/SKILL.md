@@ -159,7 +159,7 @@ ssh:                                          # Optional
 
 ## 5. `automations/<id>.md`
 
-YAML frontmatter (`enabled?`, `project`, `runtime?`, `harness?`, `concurrency`, `timeout?`, `approvalEnvironment?`, `trustCloudflareHmac?`, `triggers`) followed by the Markdown task prompt.
+YAML frontmatter (`enabled?`, `project`, `runtime?`, `harness?`, `concurrency`, `timeout?`, `approvalEnvironment?`, `trustCloudflareHmac?`, `triggers`, `checks?`, `review?`) followed by the Markdown task prompt.
 
 <!-- osf-schema: automation -->
 ```markdown
@@ -178,6 +178,16 @@ triggers:
     label: "autopilot"                        # Optional label filter (GitHub webhooks only)
   - weekday-morning                           # Shorthand for triggers/weekday-morning.yaml or unfiltered webhooks
   - manual                                    # Built-in GitHub Actions workflow_dispatch
+checks:                                       # Optional post-agent shell checks run as unprivileged osf-agent
+  - "go test ./..."
+  # - name: lint
+  #   command: "make lint"
+  #   timeout: 5m
+  #   required: true
+review:                                       # Optional read-only cross-harness review pass before Draft PR
+  harness: claude-code
+  timeout: 5m
+  failOnRequestChanges: false
 ---
 Investigate the requested task and open a reviewable draft PR on `factory/*`.
 ```
@@ -202,12 +212,10 @@ Target-repo global skill bundle:
 
 After **every** edit to factory configuration:
 
-1. Validate schemas and cross-file invariants:
+1. Validate schemas, check for leaked plaintext secrets, and compile the manifest:
    ```bash
    osf validate .
-   ```
-2. Compile the secret-free ingress manifest when modifying `factory.yaml`, `triggers/`, or `automations/`:
-   ```bash
+   osf doctor .
    osf compile . --out manifest.json
    ```
 3. *(Optional)* Dry-run a broker execution plan locally:

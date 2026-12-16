@@ -10,12 +10,12 @@ osf <subcommand> [arguments] [flags]
 
 ### `osf init`
 
-Scaffold a starter `osfs/0.1` factory repository (`AGENTS.md`, `.agents/skills/configure-factory/SKILL.md`, `factory.yaml`, `secrets/`, `triggers/`, `runtimes/local.yaml`, `automations/fix-issue.md`, `skills/` including `pr-hygiene` and `conventional-commits`, `.gitignore`, and `.github/workflows/`).
+Scaffold a starter `osfs/0.1` factory repository (`factory.yaml`, `secrets/`, `triggers/`, `runtimes/local.yaml`, `automations/fix-issue.md`, `skills/` including `pr-hygiene` and `conventional-commits`, `.gitignore`, `.github/workflows/`, plus coding agent rules/skills for the requested `--tool` targets).
 
 When the `gh` CLI is installed and authenticated, `osf init` automatically populates `github.allowedActorIds` in `factory.yaml` with your permanent numeric GitHub user ID (`- <id> # <username>`), falling back to placeholder `12345` when offline or unauthenticated.
 
 ```bash
-osf init [dir] [--force] [--no-gh-detect]
+osf init [dir] [--force] [--no-gh-detect] [--tool <list>] [--json]
 ```
 
 | Flag / Arg | Default | Description |
@@ -24,13 +24,31 @@ osf init [dir] [--force] [--no-gh-detect]
 | `--dir` | `""` | Optional named alternative to positional `[dir]` |
 | `--force` | `false` | Overwrite existing files in a non-empty directory |
 | `--no-gh-detect` | `false` | Skip auto-detecting `github.allowedActorIds` via `gh` CLI |
+| `--tool` | `agents` | AI coding tool rules/skills to scaffold (`agents`, `codex`, `claude`, `cursor`, `antigravity`, `opencode`, `copilot`, `amp`, `windsurf`, `kiro`, `all`, `none`; repeatable or comma-separated) |
+| `--json` | `false` | Emit structured JSON output |
+
+### `osf upgrade`
+
+Refresh embedded operator skills (`configure-factory`), tool rules (`.claude/rules/osf.md`, `.cursor/rules/osf.mdc`, `.windsurf/rules/osf.md`, `.kiro/steering/osf.md`), and optional `.github/workflows/*.yml` files without overwriting `factory.yaml`, `triggers/`, `runtimes/`, `secrets/`, or `automations/`.
+
+```bash
+osf upgrade [dir] [--tool <list>] [--workflows] [--force] [--dry-run] [--json]
+```
 
 ### `osf validate`
 
 Validate `factory.yaml`, `runtimes/*.yaml`, `automations/*.md`, and `skills/*/SKILL.md` against the `osfs/0.1` JSON Schemas and cross-file constraints.
 
 ```bash
-osf validate [dir]
+osf validate [dir] [--json]
+```
+
+### `osf doctor`
+
+Run read-only, value-free preflight checks across plaintext secret scanning (`secrets`), provider binaries/env readiness (`providers`), Cloudflare manifest parity & trigger usage (`ingress`), and live VM runtime health (`runtimes`). Exits non-zero when any `fail` finding is detected so CI can gate on `osf doctor secrets .`.
+
+```bash
+osf doctor [all|secrets|providers|ingress|runtimes] [dir] [--factory-dir .] [--manifest path] [--probe] [--json]
 ```
 
 ### `osf compile`
@@ -38,7 +56,7 @@ osf validate [dir]
 Compile enabled triggers from `factory.yaml` and `automations/*.md` into a deterministic, secret-free `manifest.json` for `cloudflare-ingress/`.
 
 ```bash
-osf compile [dir] [--out manifest.json]
+osf compile [dir] [--out manifest.json] [--json]
 ```
 
 | Flag / Arg | Default | Description |
@@ -137,12 +155,48 @@ Deregister `actions/runner`, stop `osf-runner.service`, and wipe `/etc/osf/env` 
 osf runtime revoke <runtime-name> [--factory-dir .] [--host <host>] [--tf-dir <dir>] [--dry-run]
 ```
 
+### `osf dashboard`
+
+Serve a local, read-only, zero-secret Web dashboard bound to loopback (`127.0.0.1:8787`) displaying automations, upcoming 24h UTC crons, runtimes, triggers, GitHub Actions runs, and `osf doctor` diagnostics.
+
+```bash
+osf dashboard [dir] [--host 127.0.0.1] [--port 8787] [--allow-remote] [--no-github]
+```
+
+### `osf mcp`
+
+Start a read-only / dry-run stdio JSON-RPC 2.0 MCP server exposing `osf_validate`, `osf_doctor`, `osf_status`, `osf_harnesses`, `osf_compile_manifest`, and `osf_resolve_dispatch` to coding agents.
+
+```bash
+osf mcp [dir]
+```
+
+### `osf update`
+
+Self-update `osf` (and sibling `osf-run` with `--include-runner`) from GitHub Releases after verifying `checksums.txt` SHA-256 digests.
+
+```bash
+osf update [--check] [--version latest] [--include-runner] [--json]
+```
+
+### `osf completions`
+
+Print shell completion scripts (`bash`, `zsh`, `fish`) with repo-aware dynamic completion via `osf __complete`.
+
+```bash
+osf completions <bash|zsh|fish>
+```
+
+### `osf help`
+
+Print human usage or machine-readable JSON CLI schema catalogs (`osf help --json`, `osf help <command> --json`) for coding agents.
+
 ### `osf version`
 
 Print CLI and supported specification version (`osfs/0.1`).
 
 ```bash
-osf version
+osf version [--json]
 ```
 
 ## `osf-run`
@@ -179,6 +233,7 @@ osf-run --automation <id> --repo <owner/name> --actor-id <id> [flags]
 | `--verify-commit-sig` | `false` | Verify Git commit signature on `--factory-dir` `HEAD` before running |
 | `--allowed-signers-file` | `""` | Optional SSH `allowedSignersFile` for `git verify-commit` |
 | `--step-summary-file` | `$GITHUB_STEP_SUMMARY` | Path to write Markdown run summary |
+| `--receipt-file` | `""` | Optional path to write SHA-256 hashed JSON execution receipt |
 | `--dry-run` | `false` | Validate spec and policy and print execution plan without launching the coding CLI |
 | `--version` | `false` | Print `osf-run` and spec version |
 

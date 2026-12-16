@@ -140,6 +140,8 @@ Consists of YAML frontmatter delimited by `---` followed by the Markdown task pr
 | `approvalEnvironment` | string | No | GitHub Environment name pausing between `plan` and `execute` for human review (required for generic webhooks unless `trustCloudflareHmac: true`). |
 | `trustCloudflareHmac` | boolean (default `false`) | No | Explicit opt-out allowing generic Cloudflare webhooks to execute without approvalEnvironment. |
 | `triggers` | array | Yes | Non-empty list of trigger names (`triggers/<name>.yaml` or `manual`) or `{name, event?, label?}` filter objects. |
+| `checks` | array | No | Optional deterministic post-agent shell checks run as unprivileged `osf-agent` before pushing. |
+| `review` | object | No | Optional read-only cross-harness review pass executed before opening or failing the Draft PR. |
 <!-- END:SCHEMA_TABLE -->
 
 Supported `triggers` entries in `automations/<id>.md`:
@@ -162,6 +164,21 @@ Supported `triggers` entries in `automations/<id>.md`:
   ```
   - `event` and `label` are forbidden on `cron` and `manual` triggers.
   - `label` is forbidden on `provider: generic` webhook triggers.
+
+Optional post-agent `checks` and cross-harness `review` in `automations/<id>.md`:
+
+```yaml
+checks:
+  - "go test -race ./..."
+  - name: vet
+    command: "go vet ./..."
+    timeout: 5m
+    required: true
+review:
+  harness: claude-code           # Must exist under the target runtime's `harnesses`
+  timeout: 5m
+  failOnRequestChanges: true
+```
 
 ## `skills/<slug>/SKILL.md`
 

@@ -1,8 +1,10 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ifokeev/open-software-factory/internal/policy"
+	"github.com/ifokeev/open-software-factory/internal/secrets"
 	"github.com/ifokeev/open-software-factory/internal/spec"
 )
 
@@ -266,4 +269,105 @@ func buildPrivilegedOrDirectCmd(
 		cmd.Stdin = strings.NewReader(stdinText)
 	}
 	return cmd, cleanup, nil
+}
+
+// ShellCheckRequest defines a deterministic verification command executed inside the target workdir
+// under the exact same privilege-drop and env-scrubbing controls as coding harnesses.
+type ShellCheckRequest struct {
+	Name             string
+	Command          string
+	Workdir          string
+	Timeout          time.Duration
+	Env              map[string]string
+	SecretsByKey     map[string]string
+	AgentUser        string
+	OsfRunBinaryPath string
+	Output           io.Writer
+}
+
+// ShellCheckResult captures exit status, duration, and redacted trailing output from a check step.
+type ShellCheckResult struct {
+	ExitCode      int
+	Passed        bool
+	Duration      time.Duration
+	OutputSnippet string
+}
+
+// RunShellCheck runs `sh -c <Command>` via buildPrivilegedOrDirectCmd so master broker credentials
+// remain invisible and stdout/stderr are scrubbed by RedactingWriter.
+func RunShellCheck(ctx context.Context, req ShellCheckRequest) (*ShellCheckResult, error) {
+	if strings.TrimSpace(req.Command) == "" {
+		return nil, fmt.Errorf("check command must be non-empty")
+	}
+	timeout := req.Timeout
+	if timeout <= 0 {
+		timeout = 10 * time.Minute
+	}
+	out := req.Output
+	if out == nil {
+		out = io.Discard
+	}
+
+	tmpDir, err := os.MkdirTemp("", "osf-check-*")
+	if err != nil {
+		return nil, fmt.Errorf("create check temp dir: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	childEnv := prepareChildEnv(os.Environ(), req.Env, nil, req.AgentUser)
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd, cleanupEnv, err := buildPrivilegedOrDirectCmd(
+		runCtx,
+		req.AgentUser,
+		req.OsfRunBinaryPath,
+		tmpDir,
+		"sh",
+		[]string{"-c", req.Command},
+		childEnv,
+		"",
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanupEnv()
+	if req.Workdir != "" {
+		cmd.Dir = req.Workdir
+	}
+
+	var captured bytes.Buffer
+	mw := io.MultiWriter(out, &captured)
+	redactor := secrets.NewRedactingWriter(mw, req.SecretsByKey)
+	cmd.Stdout = redactor
+	cmd.Stderr = redactor
+
+	start := time.Now()
+	runErr := cmd.Run()
+	_ = redactor.Close()
+	dur := time.Since(start)
+
+	exitCode := 0
+	if runErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(runErr, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		} else {
+			exitCode = 1
+		}
+	}
+
+	snippet := strings.TrimSpace(captured.String())
+	const maxSnippet = 1500
+	if len(snippet) > maxSnippet {
+		snippet = "..." + snippet[len(snippet)-maxSnippet:]
+	}
+
+	res := &ShellCheckResult{
+		ExitCode:      exitCode,
+		Passed:        runErr == nil && exitCode == 0,
+		Duration:      dur,
+		OutputSnippet: snippet,
+	}
+	return res, nil
 }

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,6 +19,7 @@ import (
 	"github.com/ifokeev/open-software-factory/internal/githubapp"
 	"github.com/ifokeev/open-software-factory/internal/harness"
 	"github.com/ifokeev/open-software-factory/internal/policy"
+	"github.com/ifokeev/open-software-factory/internal/receipt"
 	"github.com/ifokeev/open-software-factory/internal/secrets"
 	"github.com/ifokeev/open-software-factory/internal/spec"
 )
@@ -107,6 +110,7 @@ func runBroker(args []string) error {
 	verifyCommitSig := fs.Bool("verify-commit-sig", false, "Verify git commit signature on --factory-dir HEAD before running")
 	allowedSignersFile := fs.String("allowed-signers-file", "", "Optional SSH allowedSignersFile for git verify-commit")
 	stepSummaryFile := fs.String("step-summary-file", os.Getenv("GITHUB_STEP_SUMMARY"), "Path to write Markdown run summary")
+	receiptFile := fs.String("receipt-file", "", "Optional path to write JSON execution receipt")
 	dryRun := fs.Bool("dry-run", false, "Validate spec, check policy, and print execution plan without launching coding CLI")
 	showVersion := fs.Bool("version", false, "Print version")
 
@@ -362,6 +366,148 @@ func runBroker(args []string) error {
 		return err
 	}
 
+	var policySHA256 string
+	if polPath != "" {
+		if rawPol, readErr := os.ReadFile(polPath); readErr == nil {
+			sum := sha256.Sum256(rawPol)
+			policySHA256 = hex.EncodeToString(sum[:])
+		}
+	}
+
+	runRec := &receipt.RunReceipt{
+		SchemaVersion: receipt.SchemaVersion,
+		GeneratedAt:   time.Now().UTC(),
+		AutomationID:  plan.AutomationID,
+		Project:       plan.Project,
+		Repo:          proj.Repo,
+		Runtime:       plan.Runtime,
+		Harness:       plan.Harness,
+		Adapter:       hCfg.EffectiveAdapter(plan.Harness),
+		Model:         hCfg.Model,
+		TriggerType:   *triggerType,
+		ActorID:       plan.EffectiveActorID,
+		DeliveryID:    *deliveryID,
+		SpecSHA256:    pol.SpecSHA256,
+		PolicySHA256:  policySHA256,
+		BaseSHA:       baseSHA,
+		Branch:        branchName,
+		AgentExitCode: res.ExitCode,
+		AgentDuration: res.Duration.Milliseconds(),
+		StagedSkills:  res.StagedSkills,
+		SkippedSkills: res.SkippedSkills,
+	}
+
+	// Deterministic post-agent checks execute under the same scrubbed osf-agent boundary.
+	if !*dryRun && len(auto.Checks) > 0 {
+		for _, chk := range auto.Checks {
+			chkTimeout := 10 * time.Minute
+			if chk.Timeout != "" {
+				if parsed, parseErr := time.ParseDuration(chk.Timeout); parseErr == nil && parsed > 0 {
+					chkTimeout = parsed
+				}
+			}
+			chkRes, chkErr := harness.RunShellCheck(ctx, harness.ShellCheckRequest{
+				Name:         chk.DisplayName(),
+				Command:      chk.Command,
+				Workdir:      wd,
+				Timeout:      chkTimeout,
+				Env:          resolved.Env,
+				SecretsByKey: resolved.ByKey,
+				AgentUser:    *agentUser,
+				Output:       os.Stdout,
+			})
+			if chkErr != nil {
+				_ = runRec.Finalize(resolved.ByKey)
+				_ = persistRunArtifacts(*stepSummaryFile, *receiptFile, plan, res, runRec, "", branchName, nil)
+				return fmt.Errorf("check %q execution failed: %w", chk.DisplayName(), chkErr)
+			}
+			runRec.Checks = append(runRec.Checks, receipt.CheckResult{
+				Name:          chk.DisplayName(),
+				Command:       chk.Command,
+				Required:      chk.IsRequired(),
+				ExitCode:      chkRes.ExitCode,
+				Passed:        chkRes.Passed,
+				DurationMs:    chkRes.Duration.Milliseconds(),
+				OutputSnippet: chkRes.OutputSnippet,
+			})
+			if chk.IsRequired() && !chkRes.Passed {
+				_ = runRec.Finalize(resolved.ByKey)
+				_ = persistRunArtifacts(*stepSummaryFile, *receiptFile, plan, res, runRec, "", branchName, nil)
+				return fmt.Errorf("required check %q failed with exit code %d", chk.DisplayName(), chkRes.ExitCode)
+			}
+		}
+	}
+
+	// Optional read-only cross-harness review pass before opening or updating the Draft PR.
+	if auto.Review != nil && !*dryRun {
+		revHCfg, ok := rt.Harnesses[auto.Review.Harness]
+		if !ok {
+			return fmt.Errorf("review harness %q is not configured on runtime %q", auto.Review.Harness, plan.Runtime)
+		}
+		if err := policy.VerifyRun(pol, policy.RunCheckRequest{
+			Repo:        proj.Repo,
+			ActorID:     plan.EffectiveActorID,
+			HarnessName: auto.Review.Harness,
+			Command:     revHCfg.Command,
+			Workdir:     wd,
+		}); err != nil {
+			return err
+		}
+		revTimeout := 10 * time.Minute
+		if auto.Review.Timeout != "" {
+			if parsed, parseErr := time.ParseDuration(auto.Review.Timeout); parseErr == nil && parsed > 0 {
+				revTimeout = parsed
+			}
+		}
+		diffCtx, _ := gitBroker.CaptureDiff(ctx, wd, baseSHA)
+		revPrompt := strings.TrimSpace(auto.Review.Prompt)
+		if revPrompt == "" {
+			revPrompt = "Review the repository changes critically for correctness, regressions, edge cases, and security issues. End with a line containing exactly `VERDICT: APPROVE`, `VERDICT: COMMENT`, or `VERDICT: REQUEST_CHANGES`."
+		}
+		if diffCtx != "" {
+			revPrompt += "\n\n" + diffCtx
+		}
+		revAdapter, err := harness.NewAdapter(revHCfg.EffectiveAdapter(auto.Review.Harness), os.Stdout)
+		if err != nil {
+			return fmt.Errorf("review harness adapter: %w", err)
+		}
+		revRes, revErr := revAdapter.Run(ctx, harness.RunRequest{
+			Adapter:          revHCfg.EffectiveAdapter(auto.Review.Harness),
+			Command:          revHCfg.Command,
+			Model:            revHCfg.Model,
+			SandboxMode:      "read-only",
+			Workdir:          wd,
+			Prompt:           revPrompt,
+			ExtraArgs:        revHCfg.Args,
+			PromptMode:       revHCfg.PromptMode,
+			Timeout:          revTimeout,
+			Env:              resolved.Env,
+			SecretsByKey:     resolved.ByKey,
+			FactorySkillsDir: filepath.Join(tree.RootDir, "skills"),
+			AgentAuthDir:     *agentAuthDir,
+			AgentUser:        *agentUser,
+		})
+		if revErr != nil {
+			_ = runRec.Finalize(resolved.ByKey)
+			_ = persistRunArtifacts(*stepSummaryFile, *receiptFile, plan, res, runRec, "", branchName, nil)
+			return fmt.Errorf("cross-harness review failed: %w", revErr)
+		}
+		verdict := receipt.ParseReviewVerdict(revRes.Summary)
+		runRec.Review = &receipt.ReviewResult{
+			Harness:    auto.Review.Harness,
+			Adapter:    revHCfg.EffectiveAdapter(auto.Review.Harness),
+			Model:      revHCfg.Model,
+			Verdict:    verdict,
+			Summary:    revRes.Summary,
+			DurationMs: revRes.Duration.Milliseconds(),
+		}
+		if auto.Review.FailOnRequestChanges && verdict == "REQUEST_CHANGES" {
+			_ = runRec.Finalize(resolved.ByKey)
+			_ = persistRunArtifacts(*stepSummaryFile, *receiptFile, plan, res, runRec, "", branchName, nil)
+			return fmt.Errorf("cross-harness review returned REQUEST_CHANGES")
+		}
+	}
+
 	var headSHA string
 	var changedFiles []string
 	var prRes *githubapp.PullRequestResult
@@ -378,13 +524,17 @@ func runBroker(args []string) error {
 			return err
 		}
 		if err == nil {
+			runRec.HeadSHA = headSHA
+			runRec.ChangedFiles = append([]string(nil), changedFiles...)
+			_ = runRec.Finalize(resolved.ByKey)
+
 			prTitle := fmt.Sprintf("[factory/%s] Automated update", plan.AutomationID)
 			if verified.Title != "" {
 				prTitle = fmt.Sprintf("[factory] %s (#%d)", verified.Title, verified.ItemNumber)
 			} else if plan.ExternalID != "" {
 				prTitle = fmt.Sprintf("[factory/%s] %s", plan.AutomationID, plan.ExternalID)
 			}
-			prBody := buildPRBody(plan, verified, headSHA, changedFiles, res.Summary)
+			prBody := buildPRBody(plan, verified, headSHA, changedFiles, res.Summary, runRec)
 			prRes, err = ghClient.EnsureDraftPR(ctx, ghToken, githubapp.DraftPRRequest{
 				Repo:        proj.Repo,
 				HeadBranch:  branchName,
@@ -396,12 +546,16 @@ func runBroker(args []string) error {
 			if err != nil {
 				return err
 			}
+			runRec.DraftPR = &receipt.DraftPRReceipt{
+				Number: prRes.Number,
+				URL:    prRes.HTMLURL,
+				Reused: prRes.Reused,
+			}
 		}
 	}
 
-	if *stepSummaryFile != "" {
-		_ = writeStepSummary(*stepSummaryFile, plan, res, headSHA, branchName, prRes)
-	}
+	_ = runRec.Finalize(resolved.ByKey)
+	_ = persistRunArtifacts(*stepSummaryFile, *receiptFile, plan, res, runRec, headSHA, branchName, prRes)
 
 	fmt.Printf("Run completed (exit=%d, staged_skills=%v, overridden_local_skills=%v)\n",
 		res.ExitCode, res.StagedSkills, res.SkippedSkills)
@@ -491,7 +645,28 @@ func makeGroupWritable(root string) error {
 	})
 }
 
-func buildPRBody(plan *spec.DispatchPlan, ev *githubapp.VerifiedEvent, headSHA string, files []string, summary string) string {
+func persistRunArtifacts(
+	stepSummaryFile, receiptFile string,
+	plan *spec.DispatchPlan,
+	res *harness.RunResult,
+	runRec *receipt.RunReceipt,
+	headSHA, branch string,
+	pr *githubapp.PullRequestResult,
+) error {
+	if stepSummaryFile != "" {
+		_ = writeStepSummary(stepSummaryFile, plan, res, runRec, headSHA, branch, pr)
+	}
+	if receiptFile != "" && runRec != nil {
+		if err := os.MkdirAll(filepath.Dir(receiptFile), 0o755); err == nil {
+			if raw, err := json.MarshalIndent(runRec, "", "  "); err == nil {
+				_ = os.WriteFile(receiptFile, append(raw, '\n'), 0o600)
+			}
+		}
+	}
+	return nil
+}
+
+func buildPRBody(plan *spec.DispatchPlan, ev *githubapp.VerifiedEvent, headSHA string, files []string, summary string, runRec *receipt.RunReceipt) string {
 	var b strings.Builder
 	b.WriteString("## Why\n")
 	if ev != nil && ev.ItemNumber > 0 {
@@ -505,12 +680,15 @@ func buildPRBody(plan *spec.DispatchPlan, ev *githubapp.VerifiedEvent, headSHA s
 	if summary != "" {
 		b.WriteString("## Agent Verification Summary\n")
 		b.WriteString(summary)
-		b.WriteString("\n")
+		b.WriteString("\n\n")
+	}
+	if md := receipt.FormatMarkdown(runRec); md != "" {
+		b.WriteString(md)
 	}
 	return b.String()
 }
 
-func writeStepSummary(path string, plan *spec.DispatchPlan, res *harness.RunResult, headSHA, branch string, pr *githubapp.PullRequestResult) error {
+func writeStepSummary(path string, plan *spec.DispatchPlan, res *harness.RunResult, runRec *receipt.RunReceipt, headSHA, branch string, pr *githubapp.PullRequestResult) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
@@ -528,6 +706,10 @@ func writeStepSummary(path string, plan *spec.DispatchPlan, res *harness.RunResu
 	}
 	if pr != nil {
 		b.WriteString(fmt.Sprintf("- **Draft PR:** %s (#%d)\n", pr.HTMLURL, pr.Number))
+	}
+	if md := receipt.FormatMarkdown(runRec); md != "" {
+		b.WriteString("\n")
+		b.WriteString(md)
 	}
 	_, err = f.WriteString(b.String())
 	return err
