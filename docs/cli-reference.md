@@ -155,6 +155,16 @@ Deregister `actions/runner`, stop `osf-runner.service`, and wipe `/etc/osf/env` 
 osf runtime revoke <runtime-name> [--factory-dir .] [--host <host>] [--tf-dir <dir>] [--dry-run]
 ```
 
+### `osf state`
+
+Inspect or reset Tier 3 cross-run automation state (cursors and saved artifact file paths) stored on the isolated `osf-state` orphan Git branch or a local `--state-dir`.
+
+```bash
+osf state list [dir] [--branch osf-state] [--state-dir path] [--json]
+osf state show <automation-id> [dir] [--project <id>] [--branch osf-state] [--state-dir path] [--json]
+osf state reset <automation-id> [dir] [--project <id>] [--branch osf-state] [--state-dir path] [--json]
+```
+
 ### `osf dashboard`
 
 Serve a local, read-only, zero-secret Web dashboard bound to loopback (`127.0.0.1:8787`) displaying automations, upcoming 24h UTC crons, runtimes, triggers, GitHub Actions runs, and `osf doctor` diagnostics.
@@ -234,6 +244,9 @@ osf-run --automation <id> --repo <owner/name> --actor-id <id> [flags]
 | `--allowed-signers-file` | `""` | Optional SSH `allowedSignersFile` for `git verify-commit` |
 | `--step-summary-file` | `$GITHUB_STEP_SUMMARY` | Path to write Markdown run summary |
 | `--receipt-file` | `""` | Optional path to write SHA-256 hashed JSON execution receipt |
+| `--state-dir` | `""` | Optional local directory for Tier 3 cross-run state (defaults to orphan Git branch on `--factory-dir`) |
+| `--state-push` | `false` | Push updated orphan state branch (e.g. `osf-state`) to origin after persistence |
+| `--receipt-callback-url` | `$OSF_RECEIPT_CALLBACK_URL` | Optional Cloudflare Ingress `/callbacks/receipt` URL for HMAC-signed telemetry |
 | `--dry-run` | `false` | Validate spec and policy and print execution plan without launching the coding CLI |
 | `--version` | `false` | Print `osf-run` and spec version |
 

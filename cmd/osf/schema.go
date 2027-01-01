@@ -186,6 +186,23 @@ func cliCatalog() CLISchemaCatalog {
 				Args:        []ArgSchema{{Name: "dir", Default: ".", Description: "Default factory repository root"}},
 			},
 			{
+				Name:        "state",
+				Usage:       "osf state <list|show|reset> [automation-id] [dir] [flags]",
+				Description: "Inspect or reset Tier 3 cross-run automation state (cursors & artifact paths) stored on osf-state or --state-dir.",
+				Subcommands: []CommandSchema{
+					{Name: "list", Usage: "osf state list [dir] [flags]", Description: "List persisted automation state entries"},
+					{Name: "show", Usage: "osf state show <automation-id> [dir] [flags]", Description: "Print cursor, data, and saved artifact paths for one automation"},
+					{Name: "reset", Usage: "osf state reset <automation-id> [dir] [flags]", Description: "Delete persisted state and artifacts for one automation"},
+				},
+				Flags: []FlagSchema{
+					{Name: "factory-dir", Type: "string", Default: ".", Description: "Path to factory repository root"},
+					{Name: "project", Type: "string", Description: "Project ID override when automation cannot be auto-resolved"},
+					{Name: "branch", Type: "string", Default: "osf-state", Description: "Orphan Git state branch name"},
+					{Name: "state-dir", Type: "string", Description: "Local state directory path instead of orphan Git branch"},
+					{Name: "json", Type: "bool", Default: "false", Description: "Emit structured JSON output"},
+				},
+			},
+			{
 				Name:        "update",
 				Usage:       "osf update [--check] [--version tag] [--include-runner] [--json]",
 				Description: "Self-update osf from GitHub Releases after verifying checksums.txt SHA-256.",

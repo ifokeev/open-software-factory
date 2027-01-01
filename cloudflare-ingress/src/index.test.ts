@@ -10,7 +10,19 @@ import {
 import { matchesCronUTC, upcomingCronRunsUTC, utcMinuteKey } from "./cron.js";
 import { IngressGuardStore, type SqlExecutor } from "./guard-do.js";
 import { createWorker } from "./index.js";
-import type { Env, GuardDecision, IngressEventKind, IngressStats, Manifest } from "./types.js";
+import type {
+  Env,
+  GuardDecision,
+  IngressEventKind,
+  IngressStats,
+  Manifest,
+  ManifestRetry,
+  OperationalState,
+  ReceiptOutcome,
+  ReceiptSummaryInput,
+  WorkItemGuardDecision,
+  WorkItemState,
+} from "./types.js";
 
 /**
  * Lightweight deterministic in-memory SQLite mock implementing the exact queries
@@ -32,6 +44,38 @@ class InMemoryGuardSQL implements SqlExecutor {
     detail: string;
   }> = [];
   nextEventID = 1;
+  workItems = new Map<
+    string,
+    {
+      item_key: string;
+      automation_id: string;
+      repo: string;
+      attempts: number;
+      consecutive_failures: number;
+      cooldown_until: number;
+      circuit_open: number;
+      pr_number: number;
+      last_receipt_sha: string;
+      last_outcome: string;
+      updated_at: number;
+    }
+  >();
+  receiptSummaries: Array<{
+    id: number;
+    ts: number;
+    automation_id: string;
+    repo: string;
+    item_key: string;
+    harness: string;
+    outcome: ReceiptOutcome;
+    checks_passed: number;
+    checks_failed: number;
+    review_verdict: string;
+    duration_ms: number;
+    pr_number: number;
+    receipt_sha256: string;
+  }> = [];
+  nextReceiptID = 1;
 
   exec(query: string, ...bindings: unknown[]) {
     const q = query.trim().replace(/\s+/g, " ");
@@ -118,6 +162,132 @@ class InMemoryGuardSQL implements SqlExecutor {
         toArray: () => [...this.recentEvents].sort((a, b) => b.id - a.id).slice(0, limit),
       };
     }
+    if (q.startsWith("SELECT attempts, consecutive_failures, cooldown_until, circuit_open FROM work_items")) {
+      const row = this.workItems.get(String(bindings[0]));
+      return { toArray: () => (row ? [row] : []) };
+    }
+    if (q.startsWith("SELECT attempts FROM work_items")) {
+      const row = this.workItems.get(String(bindings[0]));
+      return { toArray: () => (row ? [{ attempts: row.attempts }] : []) };
+    }
+    if (q.startsWith("SELECT attempts, consecutive_failures, pr_number FROM work_items")) {
+      const row = this.workItems.get(String(bindings[0]));
+      return { toArray: () => (row ? [row] : []) };
+    }
+    if (q.startsWith("SELECT item_key FROM work_items WHERE item_key =")) {
+      const row = this.workItems.get(String(bindings[0]));
+      return { toArray: () => (row ? [{ item_key: row.item_key }] : []) };
+    }
+    if (q.startsWith("INSERT INTO work_items")) {
+      if (bindings.length === 4) {
+        this.workItems.set(String(bindings[0]), {
+          item_key: String(bindings[0]),
+          automation_id: String(bindings[1]),
+          repo: String(bindings[2]),
+          attempts: 1,
+          consecutive_failures: 0,
+          cooldown_until: 0,
+          circuit_open: 0,
+          pr_number: 0,
+          last_receipt_sha: "",
+          last_outcome: "",
+          updated_at: Number(bindings[3]),
+        });
+      } else {
+        this.workItems.set(String(bindings[0]), {
+          item_key: String(bindings[0]),
+          automation_id: String(bindings[1]),
+          repo: String(bindings[2]),
+          attempts: Number(bindings[3]),
+          consecutive_failures: Number(bindings[4]),
+          cooldown_until: Number(bindings[5]),
+          circuit_open: Number(bindings[6]),
+          pr_number: Number(bindings[7]),
+          last_receipt_sha: String(bindings[8]),
+          last_outcome: String(bindings[9]),
+          updated_at: Number(bindings[10]),
+        });
+      }
+      return { toArray: () => [] };
+    }
+    if (q.startsWith("UPDATE work_items SET attempts = ?, consecutive_failures = ?")) {
+      const row = this.workItems.get(String(bindings[8]));
+      if (row) {
+        row.attempts = Number(bindings[0]);
+        row.consecutive_failures = Number(bindings[1]);
+        row.cooldown_until = Number(bindings[2]);
+        row.circuit_open = Number(bindings[3]);
+        row.pr_number = Number(bindings[4]);
+        row.last_receipt_sha = String(bindings[5]);
+        row.last_outcome = String(bindings[6]);
+        row.updated_at = Number(bindings[7]);
+      }
+      return { toArray: () => [] };
+    }
+    if (q.startsWith("UPDATE work_items SET attempts =")) {
+      const row = this.workItems.get(String(bindings[2]));
+      if (row) {
+        row.attempts = Number(bindings[0]);
+        row.updated_at = Number(bindings[1]);
+      }
+      return { toArray: () => [] };
+    }
+    if (q.startsWith("UPDATE work_items SET consecutive_failures = 0, cooldown_until = 0, circuit_open = 0")) {
+      const row = this.workItems.get(String(bindings[1]));
+      if (row) {
+        row.consecutive_failures = 0;
+        row.cooldown_until = 0;
+        row.circuit_open = 0;
+        row.updated_at = Number(bindings[0]);
+      }
+      return { toArray: () => [] };
+    }
+    if (q.startsWith("DELETE FROM work_items WHERE item_key NOT IN")) {
+      const limit = Number(bindings[0]);
+      const sorted = Array.from(this.workItems.values()).sort((a, b) => b.updated_at - a.updated_at).slice(0, limit);
+      this.workItems = new Map(sorted.map((r) => [r.item_key, r]));
+      return { toArray: () => [] };
+    }
+    if (q.startsWith("DELETE FROM receipt_summaries WHERE ts <")) {
+      const cutoff = Number(bindings[0]);
+      this.receiptSummaries = this.receiptSummaries.filter((r) => r.ts >= cutoff);
+      return { toArray: () => [] };
+    }
+    if (q.startsWith("INSERT INTO receipt_summaries")) {
+      this.receiptSummaries.push({
+        id: this.nextReceiptID++,
+        ts: Number(bindings[0]),
+        automation_id: String(bindings[1]),
+        repo: String(bindings[2]),
+        item_key: String(bindings[3]),
+        harness: String(bindings[4]),
+        outcome: String(bindings[5]) as ReceiptOutcome,
+        checks_passed: Number(bindings[6]),
+        checks_failed: Number(bindings[7]),
+        review_verdict: String(bindings[8]),
+        duration_ms: Number(bindings[9]),
+        pr_number: Number(bindings[10]),
+        receipt_sha256: String(bindings[11]),
+      });
+      return { toArray: () => [] };
+    }
+    if (q.startsWith("DELETE FROM receipt_summaries WHERE id NOT IN")) {
+      const limit = Number(bindings[0]);
+      this.receiptSummaries = [...this.receiptSummaries].sort((a, b) => b.id - a.id).slice(0, limit);
+      return { toArray: () => [] };
+    }
+    if (q.startsWith("SELECT item_key, automation_id, repo, attempts")) {
+      const limit = Number(bindings[0]);
+      return {
+        toArray: () => Array.from(this.workItems.values()).sort((a, b) => b.updated_at - a.updated_at).slice(0, limit),
+      };
+    }
+    if (q.startsWith("SELECT id, ts, automation_id, repo, item_key")) {
+      const limit = Number(bindings[0]);
+      return {
+        toArray: () => [...this.receiptSummaries].sort((a, b) => b.id - a.id).slice(0, limit),
+      };
+    }
     throw new Error(`Unexpected SQL query in mock: ${q}`);
   }
 }
@@ -162,6 +332,34 @@ function makeGuardNamespace() {
         },
         async getStats(limit = 50): Promise<IngressStats> {
           return store.getStats(limit);
+        },
+        async checkWorkItemGuard(
+          itemKey: string,
+          nowMs: number,
+          policy?: ManifestRetry,
+        ): Promise<WorkItemGuardDecision> {
+          return store.checkWorkItemGuard(itemKey, nowMs, policy);
+        },
+        async recordWorkItemAttempt(
+          itemKey: string,
+          automationId: string,
+          repo: string,
+          nowMs: number,
+        ): Promise<void> {
+          store.recordWorkItemAttempt(itemKey, automationId, repo, nowMs);
+        },
+        async recordReceiptSummary(
+          input: ReceiptSummaryInput,
+          nowMs: number,
+          policy?: ManifestRetry,
+        ): Promise<WorkItemState> {
+          return store.recordReceiptSummary(input, nowMs, policy);
+        },
+        async resetWorkItem(itemKey: string, nowMs: number): Promise<boolean> {
+          return store.resetWorkItem(itemKey, nowMs);
+        },
+        async getOperationalState(limit = 50): Promise<OperationalState> {
+          return store.getOperationalState(limit);
         },
       };
     },
@@ -1213,5 +1411,227 @@ describe("Read-only Dashboard & Cloudflare Access Auth", () => {
     expect(permData.runnerStatusHint).toContain("Administration: Read-only");
     expect(permData.githubError).toBeUndefined();
     expect(permData.runtimes.every((r) => r.status === "unknown")).toBe(true);
+  });
+
+  it("enforces work-item cooldowns and circuit breakers, records signed receipt callbacks, and supports operator reset", async () => {
+    const keyPair = (await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+    const pubJwk = (await crypto.subtle.exportKey("jwk", keyPair.publicKey)) as JsonWebKey & { kid?: string };
+    pubJwk.kid = "kid-guard";
+    let currentNow = Date.UTC(2026, 11, 16, 18, 0, 0);
+    let dispatchedCount = 0;
+
+    const retryManifest: Manifest = {
+      schemaVersion: "osfs/0.1",
+      factoryName: "guard-factory",
+      allowedActorIds: [2017148],
+      webhooks: [
+        {
+          id: "github",
+          provider: "github",
+          auth: { type: "hmac-sha256", secretBinding: "GITHUB_WEBHOOK_SECRET" },
+        },
+      ],
+      routes: [
+        {
+          automationId: "fix-issue",
+          project: "my-app",
+          repo: "myorg/my-app",
+          source: "github",
+          provider: "github",
+          event: "issue_labeled",
+          label: "autopilot",
+          runtime: "local",
+          concurrency: "queue",
+          retry: { maxAttempts: 5, cooldownMs: 60_000, circuitBreakerThreshold: 2 },
+        },
+      ],
+      cronJobs: [],
+      automations: [
+        {
+          id: "fix-issue",
+          enabled: true,
+          project: "my-app",
+          repo: "myorg/my-app",
+          runtime: "local",
+          harness: "codex",
+          concurrency: "queue",
+          timeout: "30m",
+          retry: { maxAttempts: 5, cooldownMs: 60_000, circuitBreakerThreshold: 2 },
+          triggers: [{ type: "webhook", source: "github", event: "issue_labeled", label: "autopilot" }],
+        },
+      ],
+    };
+
+    const worker = createWorker({
+      manifest: retryManifest,
+      now: () => currentNow,
+      fetchImpl: async (input) => {
+        const u = String(input);
+        if (u.endsWith("/cdn-cgi/access/certs")) {
+          return new Response(JSON.stringify({ keys: [pubJwk] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (u.includes("/dispatches")) {
+          dispatchedCount++;
+          return new Response(null, { status: 204 });
+        }
+        return new Response(JSON.stringify({ workflow_runs: [], runners: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    });
+
+    const env: Env = {
+      INGRESS_GUARD: makeGuardNamespace(),
+      GITHUB_WEBHOOK_SECRET: "gh_wh_secret",
+      GITHUB_DISPATCH_TOKEN: "gh_disp_token",
+      RECEIPT_CALLBACK_SECRET: "cb_secret_123",
+      CONTROL_REPO: "myorg/my-factory",
+      WEBHOOK_HOST: "hooks.example.com",
+      DASHBOARD_HOST: "dash.example.com",
+      DASHBOARD_ENABLED: "true",
+      ACCESS_TEAM_DOMAIN: "https://test-team.cloudflareaccess.com",
+      ACCESS_AUD: "aud-guard",
+    };
+
+    const sendLabelWebhook = async (deliveryId: string) => {
+      const payload = new TextEncoder().encode(
+        JSON.stringify({
+          action: "labeled",
+          label: { name: "autopilot" },
+          sender: { id: 2017148 },
+          repository: { full_name: "myorg/my-app" },
+          issue: { number: 77 },
+        }),
+      );
+      const sig = await signGitHubWebhook(env.GITHUB_WEBHOOK_SECRET, payload);
+      return worker.fetch!(
+        new Request("https://hooks.example.com/webhooks/github", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-GitHub-Event": "issues",
+            "X-GitHub-Delivery": deliveryId,
+            "X-Hub-Signature-256": sig,
+          },
+          body: payload,
+        }) as unknown as Parameters<NonNullable<typeof worker.fetch>>[0],
+        env,
+        {} as ExecutionContext,
+      );
+    };
+
+    const sendReceipt = async (outcome: ReceiptOutcome, sigSecret = "cb_secret_123") => {
+      const body = new TextEncoder().encode(
+        JSON.stringify({
+          automationId: "fix-issue",
+          repo: "myorg/my-app",
+          itemKey: "fix-issue:myorg/my-app#77",
+          harness: "codex",
+          outcome,
+          checksPassed: outcome === "success" ? 2 : 1,
+          checksFailed: outcome === "success" ? 0 : 1,
+          durationMs: 1500,
+          prNumber: 12,
+          receiptSha256: "a".repeat(64),
+        }),
+      );
+      const sig = await signHmacSha256(sigSecret, body, "sha256=");
+      return worker.fetch!(
+        new Request("https://hooks.example.com/callbacks/receipt", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-OSF-Signature-256": sig,
+          },
+          body,
+        }) as unknown as Parameters<NonNullable<typeof worker.fetch>>[0],
+        env,
+        {} as ExecutionContext,
+      );
+    };
+
+    // 1. First webhook dispatches normally.
+    expect((await sendLabelWebhook("del-1")).status).toBe(202);
+    expect(dispatchedCount).toBe(1);
+
+    // 2. Callback with invalid HMAC is rejected (401); split-host blocks callback on dash host (404).
+    expect((await sendReceipt("check_failed", "wrong_secret")).status).toBe(401);
+    const badHostResp = await worker.fetch!(
+      new Request("https://dash.example.com/callbacks/receipt", { method: "POST", body: "{}" }) as unknown as Parameters<NonNullable<typeof worker.fetch>>[0],
+      env,
+      {} as ExecutionContext,
+    );
+    expect(badHostResp.status).toBe(404);
+
+    // 3. Valid failure callback #1 sets 60s cooldown. Immediate retry returns 429 cooldown.
+    const cb1 = await sendReceipt("check_failed");
+    expect(cb1.status).toBe(200);
+    const cooldownResp = await sendLabelWebhook("del-2");
+    expect(cooldownResp.status).toBe(429);
+    expect(dispatchedCount).toBe(1);
+
+    // 4. Advance past 60s cooldown -> second attempt allowed, then failure #2 opens circuit breaker.
+    currentNow += 61_000;
+    expect((await sendLabelWebhook("del-3")).status).toBe(202);
+    expect(dispatchedCount).toBe(2);
+    const cb2 = await sendReceipt("failure");
+    expect(cb2.status).toBe(200);
+
+    // Open circuit blocks even after cooldown expires.
+    currentNow += 5 * 60_000;
+    const blockedResp = await sendLabelWebhook("del-4");
+    expect(blockedResp.status).toBe(200);
+    const blockedBody = (await blockedResp.json()) as { status: string; reason: string };
+    expect(blockedBody.status).toBe("blocked");
+    expect(blockedBody.reason).toBe("circuit_open");
+    expect(dispatchedCount).toBe(2);
+
+    // 5. Operator overview shows 1 open circuit; reset endpoint clears circuit via Access JWT.
+    const token = await signTestJWT(keyPair.privateKey, "kid-guard", {
+      iss: "https://test-team.cloudflareaccess.com",
+      aud: "aud-guard",
+      exp: Math.floor(currentNow / 1000) + 600,
+      email: "operator@example.com",
+      sub: "op-guard",
+    });
+    const ovResp = await worker.fetch!(
+      new Request("https://dash.example.com/api/overview", {
+        headers: { "Cf-Access-Jwt-Assertion": token },
+      }) as unknown as Parameters<NonNullable<typeof worker.fetch>>[0],
+      env,
+      {} as ExecutionContext,
+    );
+    const ovData = (await ovResp.json()) as { counts: { openCircuits: number }; operational: OperationalState };
+    expect(ovData.counts.openCircuits).toBe(1);
+    expect(ovData.operational.recentReceipts.length).toBe(2);
+
+    const resetResp = await worker.fetch!(
+      new Request("https://dash.example.com/api/work-items/reset", {
+        method: "POST",
+        headers: { "Cf-Access-Jwt-Assertion": token, "Content-Type": "application/json" },
+        body: JSON.stringify({ itemKey: "fix-issue:myorg/my-app#77" }),
+      }) as unknown as Parameters<NonNullable<typeof worker.fetch>>[0],
+      env,
+      {} as ExecutionContext,
+    );
+    expect(resetResp.status).toBe(200);
+
+    // 6. Webhook dispatches again after reset, and success callback clears failure streak.
+    expect((await sendLabelWebhook("del-5")).status).toBe(202);
+    expect(dispatchedCount).toBe(3);
+    expect((await sendReceipt("success")).status).toBe(200);
   });
 });

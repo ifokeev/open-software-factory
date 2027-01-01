@@ -789,6 +789,28 @@ export function renderDashboardHTML(
       </div>
     </section>
 
+    <section class="split-grid reveal" aria-label="Work-Item Guards and Run Receipts">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Work-Item Guards</h2>
+          <span class="card-note" id="guards-note">0 tracked</span>
+        </div>
+        <div id="guards-list" class="feed-list">
+          <div class="empty">No active work-item guard records yet.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Recent Run Receipts</h2>
+          <span class="card-note" id="receipts-note">0 recorded</span>
+        </div>
+        <div id="receipts-list" class="feed-list">
+          <div class="empty">No signed receipt callbacks recorded yet.</div>
+        </div>
+      </div>
+    </section>
+
     <section class="card reveal" aria-label="Zero-Knowledge Manifest Inventory">
       <div class="card-header">
         <h2 class="card-title">Manifest Inventory</h2>
@@ -1053,10 +1075,10 @@ export function renderDashboardHTML(
 
       function matchesLogFilter(ev) {
         if (activeLogFilter === "all") return true;
-        if (activeLogFilter === "cron") return ev.kind === "cron_dispatched";
-        if (activeLogFilter === "webhooks") return ev.kind !== "cron_dispatched";
+        if (activeLogFilter === "cron") return ev.kind === "cron_dispatched" || ev.kind === "cron_blocked_guard";
+        if (activeLogFilter === "webhooks") return ev.kind !== "cron_dispatched" && ev.kind !== "cron_blocked_guard";
         if (activeLogFilter === "rejected") {
-          return ev.kind === "webhook_rejected" || ev.kind === "webhook_rate_limited" || ev.kind === "webhook_ignored" || ev.kind === "webhook_duplicate";
+          return ev.kind === "webhook_rejected" || ev.kind === "webhook_rate_limited" || ev.kind === "webhook_ignored" || ev.kind === "webhook_duplicate" || ev.kind === "webhook_blocked_guard" || ev.kind === "cron_blocked_guard";
         }
         return true;
       }
@@ -1109,10 +1131,10 @@ export function renderDashboardHTML(
           const right = document.createElement("div");
           right.style.textAlign = "right";
           let cls = "pill pill-neutral";
-          if (ev.kind === "webhook_dispatched" || ev.kind === "cron_dispatched") cls = "pill pill-green";
-          else if (ev.kind === "webhook_rate_limited" || ev.kind === "webhook_rejected") cls = "pill pill-red";
+          if (ev.kind === "webhook_dispatched" || ev.kind === "cron_dispatched" || ev.kind === "receipt_recorded" || ev.kind === "circuit_reset") cls = "pill pill-green";
+          else if (ev.kind === "webhook_rate_limited" || ev.kind === "webhook_rejected" || ev.kind === "webhook_blocked_guard" || ev.kind === "cron_blocked_guard") cls = "pill pill-red";
           else if (ev.kind === "webhook_duplicate" || ev.kind === "webhook_ignored") cls = "pill pill-yellow";
-          const pillLabel = ev.kind === "cron_dispatched" ? "cron" : ev.kind.replace("webhook_", "").replace("_", " ");
+          const pillLabel = ev.kind === "cron_dispatched" ? "cron" : ev.kind.replace("webhook_", "").replace(/_/g, " ");
           right.appendChild(el("span", cls, pillLabel));
           right.appendChild(el("div", "muted mono", formatLogTimestamp(ev.ts)));
           row.append(left, right);
@@ -1280,6 +1302,94 @@ export function renderDashboardHTML(
         }
       }
 
+      async function resetWorkItem(itemKey) {
+        try {
+          const resp = await fetch("/api/work-items/reset", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ itemKey }),
+          });
+          if (!resp.ok) throw new Error("Reset HTTP " + resp.status);
+          await loadOverview();
+        } catch (err) {
+          showBanner("Failed to reset work item: " + (err && err.message ? err.message : String(err)));
+        }
+      }
+
+      function renderOperational(data) {
+        const op = data.operational || { workItems: [], recentReceipts: [], openCircuits: 0 };
+        const guardsList = document.getElementById("guards-list");
+        const receiptsList = document.getElementById("receipts-list");
+        guardsList.textContent = "";
+        receiptsList.textContent = "";
+
+        const workItems = op.workItems || [];
+        const openCount = op.openCircuits || 0;
+        document.getElementById("guards-note").textContent =
+          workItems.length + " tracked" + (openCount > 0 ? " · " + openCount + " circuit open" : "");
+
+        if (workItems.length === 0) {
+          guardsList.appendChild(el("div", "empty", "No active work-item guard records yet."));
+        } else {
+          for (const wi of workItems.slice(0, 20)) {
+            const row = el("div", "list-row");
+            const left = document.createElement("div");
+            left.appendChild(el("div", "mono", wi.itemKey));
+            const sub = wi.attempts + " attempt(s) · " + wi.consecutiveFailures + " consecutive fail(s)" +
+              (wi.prNumber ? " · PR #" + wi.prNumber : "") +
+              (wi.lastOutcome ? " · last: " + wi.lastOutcome : "");
+            left.appendChild(el("div", "muted", sub));
+
+            const right = document.createElement("div");
+            right.style.display = "flex";
+            right.style.alignItems = "center";
+            right.style.gap = "8px";
+            const nowMs = Date.now();
+            if (wi.circuitOpen) {
+              right.appendChild(el("span", "pill pill-red", "circuit open"));
+            } else if (wi.cooldownUntil > nowMs) {
+              right.appendChild(el("span", "pill pill-yellow", "cooldown"));
+            } else {
+              right.appendChild(el("span", "pill pill-green", "ok"));
+            }
+            if (wi.circuitOpen || wi.consecutiveFailures > 0 || wi.cooldownUntil > nowMs) {
+              const btn = el("button", "btn btn-outlined", "Reset");
+              btn.type = "button";
+              btn.style.height = "28px";
+              btn.style.padding = "0 10px";
+              btn.style.fontSize = "12px";
+              btn.addEventListener("click", () => { void resetWorkItem(wi.itemKey); });
+              right.appendChild(btn);
+            }
+            row.append(left, right);
+            guardsList.appendChild(row);
+          }
+        }
+
+        const receipts = op.recentReceipts || [];
+        document.getElementById("receipts-note").textContent = receipts.length + " recorded";
+        if (receipts.length === 0) {
+          receiptsList.appendChild(el("div", "empty", "No signed receipt callbacks recorded yet."));
+        } else {
+          for (const rec of receipts.slice(0, 20)) {
+            const row = el("div", "list-row");
+            const left = document.createElement("div");
+            left.appendChild(el("div", "mono", rec.automationId + " · " + rec.repo + (rec.prNumber ? " (PR #" + rec.prNumber + ")" : "")));
+            const shaPart = rec.receiptSha256 ? " · sha:" + rec.receiptSha256.slice(0, 10) : "";
+            const revPart = rec.reviewVerdict ? " · review:" + rec.reviewVerdict : "";
+            left.appendChild(el("div", "muted", rec.harness + " · checks " + rec.checksPassed + "p/" + rec.checksFailed + "f" + revPart + shaPart));
+
+            const right = document.createElement("div");
+            right.style.textAlign = "right";
+            const cls = rec.outcome === "success" ? "pill pill-green" : "pill pill-red";
+            right.appendChild(el("span", cls, rec.outcome.replace(/_/g, " ")));
+            right.appendChild(el("div", "muted mono", relTime(rec.ts)));
+            row.append(left, right);
+            receiptsList.appendChild(row);
+          }
+        }
+      }
+
       function renderInventory(data) {
         const projects = data.projects || [];
         const inv = data.inventory || { secretProvidersCount: 0, secretProviderTypes: [], projectSecretsCount: 0, globalSkills: [], allowedActorsCount: 0 };
@@ -1375,6 +1485,7 @@ export function renderDashboardHTML(
         renderSchedule(data);
         renderRuns(data);
         renderIngress(data);
+        renderOperational(data);
         renderInventory(data);
       }
 

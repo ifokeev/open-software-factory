@@ -31,6 +31,7 @@ var MasterSecretEnvVars = []string{
 	"GITHUB_APP_PRIVATE_KEY",
 	"GH_TOKEN",
 	"GITHUB_TOKEN",
+	"OSF_RECEIPT_CALLBACK_SECRET",
 }
 
 // CompileRunnerPolicy builds a RunnerPolicy for a given runtime from a validated FactoryTree.

@@ -65,12 +65,13 @@ type VerifiedEvent struct {
 
 // DraftPRRequest configures EnsureDraftPR.
 type DraftPRRequest struct {
-	Repo        string
-	HeadBranch  string
-	BaseBranch  string
-	Title       string
-	Body        string
-	DraftPROnly bool
+	Repo               string
+	HeadBranch         string
+	BaseBranch         string
+	Title              string
+	Body               string
+	DraftPROnly        bool
+	UpdateExistingBody bool
 }
 
 // PullRequestResult summarizes the created or existing Draft PR.
@@ -78,6 +79,7 @@ type PullRequestResult struct {
 	Number  int    `json:"number"`
 	HTMLURL string `json:"html_url"`
 	Draft   bool   `json:"draft"`
+	Body    string `json:"body,omitempty"`
 	Reused  bool   `json:"-"`
 }
 
@@ -487,25 +489,128 @@ func (c *Client) verifyLatestReviewActor(ctx context.Context, token, owner, name
 	return lastActor, nil
 }
 
-// EnsureDraftPR reuses an existing open PR for HeadBranch or creates a new Draft PR.
-func (c *Client) EnsureDraftPR(ctx context.Context, token string, req DraftPRRequest) (*PullRequestResult, error) {
-	owner, name, err := splitRepo(req.Repo)
+// FindOpenPRByHead returns any open PR for headBranch (owner:headBranch), or nil when none exists.
+func (c *Client) FindOpenPRByHead(ctx context.Context, token, repo, headBranch string) (*PullRequestResult, error) {
+	owner, name, err := splitRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	headQuery := url.QueryEscape(owner + ":" + headBranch)
+	var existing []PullRequestResult
+	listPath := fmt.Sprintf("/repos/%s/%s/pulls?state=open&head=%s", url.PathEscape(owner), url.PathEscape(name), headQuery)
+	if _, err := c.doJSON(ctx, http.MethodGet, listPath, token, nil, &existing); err != nil {
+		return nil, fmt.Errorf("check existing PRs for %s: %w", headBranch, err)
+	}
+	if len(existing) == 0 {
+		return nil, nil
+	}
+	pr := existing[0]
+	pr.Reused = true
+	return &pr, nil
+}
+
+// UpdatePRBody updates the body text on an existing Pull Request.
+func (c *Client) UpdatePRBody(ctx context.Context, token, repo string, number int, body string) (*PullRequestResult, error) {
+	owner, name, err := splitRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	var updated PullRequestResult
+	patchPath := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(name), number)
+	if _, err := c.doJSON(ctx, http.MethodPatch, patchPath, token, map[string]any{"body": body}, &updated); err != nil {
+		return nil, fmt.Errorf("update PR #%d body: %w", number, err)
+	}
+	return &updated, nil
+}
+
+// FetchRecentReviewFeedback returns up to 3 recent non-empty review or issue comments authored
+// strictly by actors present in allowedActorIds. Unallowlisted authors are silently ignored.
+func (c *Client) FetchRecentReviewFeedback(ctx context.Context, token, repo string, prNumber int, allowedActorIds []int64) ([]string, error) {
+	if prNumber <= 0 || len(allowedActorIds) == 0 {
+		return nil, nil
+	}
+	owner, name, err := splitRepo(repo)
 	if err != nil {
 		return nil, err
 	}
 
-	headQuery := url.QueryEscape(owner + ":" + req.HeadBranch)
-	var existing []PullRequestResult
-	listPath := fmt.Sprintf("/repos/%s/%s/pulls?state=open&head=%s", url.PathEscape(owner), url.PathEscape(name), headQuery)
-	if _, err := c.doJSON(ctx, http.MethodGet, listPath, token, nil, &existing); err != nil {
-		return nil, fmt.Errorf("check existing PRs for %s: %w", req.HeadBranch, err)
+	var out []string
+	var reviews []struct {
+		State string `json:"state"`
+		Body  string `json:"body"`
+		User  struct {
+			ID int64 `json:"id"`
+		} `json:"user"`
 	}
-	if len(existing) > 0 {
-		pr := existing[0]
-		pr.Reused = true
-		return &pr, nil
+	revPath := fmt.Sprintf("/repos/%s/%s/pulls/%d/reviews?per_page=20", url.PathEscape(owner), url.PathEscape(name), prNumber)
+	if _, err := c.doJSON(ctx, http.MethodGet, revPath, token, nil, &reviews); err == nil {
+		for _, rv := range reviews {
+			if !slices.Contains(allowedActorIds, rv.User.ID) {
+				continue
+			}
+			body := strings.TrimSpace(rv.Body)
+			if body == "" {
+				continue
+			}
+			out = append(out, fmt.Sprintf("Review (%s): %s", rv.State, truncateFeedback(body, 1000)))
+		}
 	}
 
+	var comments []struct {
+		Body string `json:"body"`
+		User struct {
+			ID int64 `json:"id"`
+		} `json:"user"`
+	}
+	cmtPath := fmt.Sprintf("/repos/%s/%s/issues/%d/comments?per_page=20", url.PathEscape(owner), url.PathEscape(name), prNumber)
+	if _, err := c.doJSON(ctx, http.MethodGet, cmtPath, token, nil, &comments); err == nil {
+		for _, cm := range comments {
+			if !slices.Contains(allowedActorIds, cm.User.ID) {
+				continue
+			}
+			body := strings.TrimSpace(cm.Body)
+			if body == "" {
+				continue
+			}
+			out = append(out, fmt.Sprintf("Comment: %s", truncateFeedback(body, 1000)))
+		}
+	}
+
+	if len(out) > 3 {
+		out = out[len(out)-3:]
+	}
+	return out, nil
+}
+
+func truncateFeedback(s string, maxLen int) string {
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", " "), "\n", " ")
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
+}
+
+// EnsureDraftPR reuses an existing open PR for HeadBranch or creates a new Draft PR.
+func (c *Client) EnsureDraftPR(ctx context.Context, token string, req DraftPRRequest) (*PullRequestResult, error) {
+	existing, err := c.FindOpenPRByHead(ctx, token, req.Repo, req.HeadBranch)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
+		if req.UpdateExistingBody && strings.TrimSpace(req.Body) != "" {
+			updated, patchErr := c.UpdatePRBody(ctx, token, req.Repo, existing.Number, req.Body)
+			if patchErr == nil {
+				updated.Reused = true
+				return updated, nil
+			}
+		}
+		return existing, nil
+	}
+
+	owner, name, err := splitRepo(req.Repo)
+	if err != nil {
+		return nil, err
+	}
 	draft := true
 	if !req.DraftPROnly {
 		draft = true // safe default in v1

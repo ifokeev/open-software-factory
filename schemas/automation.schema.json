@@ -72,6 +72,14 @@
     "review": {
       "$ref": "#/$defs/reviewConfig",
       "description": "Optional read-only cross-harness review pass executed before opening or failing the Draft PR."
+    },
+    "retry": {
+      "$ref": "#/$defs/retryConfig",
+      "description": "Optional Cloudflare Ingress work-item retry, exponential cooldown, and circuit-breaker policy."
+    },
+    "state": {
+      "$ref": "#/$defs/stateConfig",
+      "description": "Optional cross-run persistent cursor and artifact file state stored on an isolated branch outside `main`."
     }
   },
   "$defs": {
@@ -182,6 +190,73 @@
           "type": "boolean",
           "default": false,
           "description": "When true, `VERDICT: REQUEST_CHANGES` aborts branch push and Draft PR creation."
+        }
+      }
+    },
+    "retryConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "maxAttempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Maximum total dispatch attempts per work item enforced by Cloudflare IngressGuardDO."
+        },
+        "cooldown": {
+          "type": "string",
+          "description": "Base cooldown duration after failure with exponential backoff capped at 24h (e.g. `5m`, `15m`).",
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
+        },
+        "circuitBreakerThreshold": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "description": "Consecutive non-success outcomes required to open the work-item circuit breaker."
+        }
+      }
+    },
+    "stateConfig": {
+      "type": "object",
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "When true, stage read-only OSF_STATE_IN and persist validated OSF_STATE_OUT across runs."
+        },
+        "branch": {
+          "type": "string",
+          "default": "osf-state",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,63}$",
+          "description": "Isolated orphan Git branch storing non-secret state envelopes (cannot be `main` or `master`)."
+        },
+        "maxBytes": {
+          "type": "integer",
+          "default": 65536,
+          "minimum": 1024,
+          "maximum": 262144,
+          "description": "Maximum allowed JSON byte size for persisted automation state."
+        },
+        "persistArtifacts": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, files written under OSF_ARTIFACTS_OUT_DIR are validated, hashed, and persisted between runs."
+        },
+        "artifactMaxBytes": {
+          "type": "integer",
+          "default": 1048576,
+          "minimum": 1024,
+          "maximum": 5242880,
+          "description": "Maximum cumulative byte size of artifacts persisted per run."
         }
       }
     }

@@ -545,6 +545,35 @@ func ValidateTreeInvariants(tree *FactoryTree) error {
 				}
 			}
 		}
+		if auto.Retry != nil {
+			if auto.Retry.MaxAttempts < 0 || auto.Retry.MaxAttempts > 50 {
+				return fmt.Errorf("automation %q retry.maxAttempts must be between 1 and 50", autoID)
+			}
+			if auto.Retry.CircuitBreakerThreshold < 0 || auto.Retry.CircuitBreakerThreshold > 20 {
+				return fmt.Errorf("automation %q retry.circuitBreakerThreshold must be between 1 and 20", autoID)
+			}
+			if auto.Retry.Cooldown != "" {
+				d, err := time.ParseDuration(auto.Retry.Cooldown)
+				if err != nil || d <= 0 {
+					return fmt.Errorf("automation %q retry.cooldown %q must be a positive duration", autoID, auto.Retry.Cooldown)
+				}
+			}
+		}
+		if auto.State != nil {
+			branch := auto.State.EffectiveBranch()
+			lowerBranch := strings.ToLower(branch)
+			if branch == "main" || branch == "master" || branch == "HEAD" ||
+				strings.Contains(branch, "..") || strings.HasPrefix(branch, "/") ||
+				strings.HasPrefix(branch, "-") || strings.HasPrefix(lowerBranch, ".github/") {
+				return fmt.Errorf("automation %q state.branch %q is forbidden (must use an isolated state branch outside main/master)", autoID, branch)
+			}
+			if auto.State.MaxBytes != 0 && (auto.State.MaxBytes < 1024 || auto.State.MaxBytes > 262144) {
+				return fmt.Errorf("automation %q state.maxBytes must be between 1024 and 262144", autoID)
+			}
+			if auto.State.ArtifactMaxBytes != 0 && (auto.State.ArtifactMaxBytes < 1024 || auto.State.ArtifactMaxBytes > 5242880) {
+				return fmt.Errorf("automation %q state.artifactMaxBytes must be between 1024 and 5242880", autoID)
+			}
+		}
 		for i, trig := range auto.Triggers {
 			if trig.Name == "manual" {
 				if trig.Event != "" || trig.Label != "" {

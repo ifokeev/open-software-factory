@@ -191,19 +191,61 @@ type SSHConfig struct {
 
 // Automation represents automations/<name>.md.
 type Automation struct {
-	ID                  string            `yaml:"-" json:"-"`
-	Enabled             *bool             `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	Project             string            `yaml:"project" json:"project"`
-	Runtime             string            `yaml:"runtime,omitempty" json:"runtime,omitempty"`
-	Harness             string            `yaml:"harness,omitempty" json:"harness,omitempty"`
-	Concurrency         string            `yaml:"concurrency" json:"concurrency"`
-	Timeout             string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
-	ApprovalEnvironment string            `yaml:"approvalEnvironment,omitempty" json:"approvalEnvironment,omitempty"`
-	TrustCloudflareHMAC bool              `yaml:"trustCloudflareHmac,omitempty" json:"trustCloudflareHmac,omitempty"`
-	Triggers            []Trigger         `yaml:"triggers" json:"triggers"`
-	Checks              []AutomationCheck `yaml:"checks,omitempty" json:"checks,omitempty"`
-	Review              *AutomationReview `yaml:"review,omitempty" json:"review,omitempty"`
-	Prompt              string            `yaml:"-" json:"-"`
+	ID                  string                 `yaml:"-" json:"-"`
+	Enabled             *bool                  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Project             string                 `yaml:"project" json:"project"`
+	Runtime             string                 `yaml:"runtime,omitempty" json:"runtime,omitempty"`
+	Harness             string                 `yaml:"harness,omitempty" json:"harness,omitempty"`
+	Concurrency         string                 `yaml:"concurrency" json:"concurrency"`
+	Timeout             string                 `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	ApprovalEnvironment string                 `yaml:"approvalEnvironment,omitempty" json:"approvalEnvironment,omitempty"`
+	TrustCloudflareHMAC bool                   `yaml:"trustCloudflareHmac,omitempty" json:"trustCloudflareHmac,omitempty"`
+	Triggers            []Trigger              `yaml:"triggers" json:"triggers"`
+	Checks              []AutomationCheck      `yaml:"checks,omitempty" json:"checks,omitempty"`
+	Review              *AutomationReview      `yaml:"review,omitempty" json:"review,omitempty"`
+	Retry               *AutomationRetry       `yaml:"retry,omitempty" json:"retry,omitempty"`
+	State               *AutomationStateConfig `yaml:"state,omitempty" json:"state,omitempty"`
+	Prompt              string                 `yaml:"-" json:"-"`
+}
+
+// AutomationRetry configures Cloudflare Ingress guard retry caps, cooldown backoff, and circuit breakers.
+type AutomationRetry struct {
+	MaxAttempts             int    `yaml:"maxAttempts,omitempty" json:"maxAttempts,omitempty"`
+	Cooldown                string `yaml:"cooldown,omitempty" json:"cooldown,omitempty"`
+	CircuitBreakerThreshold int    `yaml:"circuitBreakerThreshold,omitempty" json:"circuitBreakerThreshold,omitempty"`
+}
+
+// AutomationStateConfig configures opt-in persistent cross-run state for cursors and artifact paths.
+type AutomationStateConfig struct {
+	Enabled          bool   `yaml:"enabled" json:"enabled"`
+	Branch           string `yaml:"branch,omitempty" json:"branch,omitempty"`
+	MaxBytes         int    `yaml:"maxBytes,omitempty" json:"maxBytes,omitempty"`
+	PersistArtifacts bool   `yaml:"persistArtifacts,omitempty" json:"persistArtifacts,omitempty"`
+	ArtifactMaxBytes int    `yaml:"artifactMaxBytes,omitempty" json:"artifactMaxBytes,omitempty"`
+}
+
+// EffectiveBranch returns the configured orphan branch or the default "osf-state".
+func (s AutomationStateConfig) EffectiveBranch() string {
+	if strings.TrimSpace(s.Branch) != "" {
+		return strings.TrimSpace(s.Branch)
+	}
+	return "osf-state"
+}
+
+// EffectiveMaxBytes returns the configured state envelope limit or 64 KiB.
+func (s AutomationStateConfig) EffectiveMaxBytes() int {
+	if s.MaxBytes > 0 {
+		return s.MaxBytes
+	}
+	return 65536
+}
+
+// EffectiveArtifactMaxBytes returns the configured artifact byte ceiling or 1 MiB.
+func (s AutomationStateConfig) EffectiveArtifactMaxBytes() int {
+	if s.ArtifactMaxBytes > 0 {
+		return s.ArtifactMaxBytes
+	}
+	return 1048576
 }
 
 // AutomationCheck defines a deterministic post-agent verification step run as osf-agent.
@@ -417,41 +459,52 @@ type ManifestWebhookAuth struct {
 	AuthHeader      string `json:"authHeader,omitempty"`
 }
 
+// ManifestRetry compiles zero-secret operational retry/circuit-breaker limits for Cloudflare IngressGuardDO.
+type ManifestRetry struct {
+	MaxAttempts             int   `json:"maxAttempts,omitempty"`
+	CooldownMs              int64 `json:"cooldownMs,omitempty"`
+	CircuitBreakerThreshold int   `json:"circuitBreakerThreshold,omitempty"`
+}
+
 // ManifestAutomation captures non-secret inventory metadata for all declared automations.
 type ManifestAutomation struct {
-	ID                  string    `json:"id"`
-	Enabled             bool      `json:"enabled"`
-	Project             string    `json:"project"`
-	Repo                string    `json:"repo"`
-	Runtime             string    `json:"runtime"`
-	Harness             string    `json:"harness"`
-	Concurrency         string    `json:"concurrency"`
-	Timeout             string    `json:"timeout"`
-	ApprovalEnvironment string    `json:"approvalEnvironment,omitempty"`
-	TrustCloudflareHMAC bool      `json:"trustCloudflareHmac,omitempty"`
-	Triggers            []Trigger `json:"triggers"`
+	ID                  string         `json:"id"`
+	Enabled             bool           `json:"enabled"`
+	Project             string         `json:"project"`
+	Repo                string         `json:"repo"`
+	Runtime             string         `json:"runtime"`
+	Harness             string         `json:"harness"`
+	Concurrency         string         `json:"concurrency"`
+	Timeout             string         `json:"timeout"`
+	ApprovalEnvironment string         `json:"approvalEnvironment,omitempty"`
+	TrustCloudflareHMAC bool           `json:"trustCloudflareHmac,omitempty"`
+	Retry               *ManifestRetry `json:"retry,omitempty"`
+	StateEnabled        bool           `json:"stateEnabled,omitempty"`
+	Triggers            []Trigger      `json:"triggers"`
 }
 
 // ManifestRoute maps one webhook trigger to an automation and runtime.
 type ManifestRoute struct {
-	AutomationID string `json:"automationId"`
-	Project      string `json:"project"`
-	Repo         string `json:"repo"`
-	Source       string `json:"source"`
-	Provider     string `json:"provider"`
-	Event        string `json:"event,omitempty"`
-	Label        string `json:"label,omitempty"`
-	Runtime      string `json:"runtime"`
-	Concurrency  string `json:"concurrency"`
+	AutomationID string         `json:"automationId"`
+	Project      string         `json:"project"`
+	Repo         string         `json:"repo"`
+	Source       string         `json:"source"`
+	Provider     string         `json:"provider"`
+	Event        string         `json:"event,omitempty"`
+	Label        string         `json:"label,omitempty"`
+	Runtime      string         `json:"runtime"`
+	Concurrency  string         `json:"concurrency"`
+	Retry        *ManifestRetry `json:"retry,omitempty"`
 }
 
 // ManifestCron maps one UTC cron trigger to an automation and runtime.
 type ManifestCron struct {
-	AutomationID string `json:"automationId"`
-	Project      string `json:"project"`
-	Repo         string `json:"repo"`
-	Cron         string `json:"cron"`
-	TriggerName  string `json:"triggerName,omitempty"`
-	Runtime      string `json:"runtime"`
-	Concurrency  string `json:"concurrency"`
+	AutomationID string         `json:"automationId"`
+	Project      string         `json:"project"`
+	Repo         string         `json:"repo"`
+	Cron         string         `json:"cron"`
+	TriggerName  string         `json:"triggerName,omitempty"`
+	Runtime      string         `json:"runtime"`
+	Concurrency  string         `json:"concurrency"`
+	Retry        *ManifestRetry `json:"retry,omitempty"`
 }

@@ -159,7 +159,7 @@ ssh:                                          # Optional
 
 ## 5. `automations/<id>.md`
 
-YAML frontmatter (`enabled?`, `project`, `runtime?`, `harness?`, `concurrency`, `timeout?`, `approvalEnvironment?`, `trustCloudflareHmac?`, `triggers`, `checks?`, `review?`) followed by the Markdown task prompt.
+YAML frontmatter (`enabled?`, `project`, `runtime?`, `harness?`, `concurrency`, `timeout?`, `approvalEnvironment?`, `trustCloudflareHmac?`, `triggers`, `checks?`, `review?`, `retry?`, `state?`) followed by the Markdown task prompt.
 
 <!-- osf-schema: automation -->
 ```markdown
@@ -188,6 +188,16 @@ review:                                       # Optional read-only cross-harness
   harness: claude-code
   timeout: 5m
   failOnRequestChanges: false
+retry:                                        # Optional Cloudflare Ingress work-item retry & circuit breaker policy
+  maxAttempts: 5
+  cooldown: 5m
+  circuitBreakerThreshold: 3
+state:                                        # Optional cross-run cursor and artifact file state (isolated branch)
+  enabled: false
+  branch: osf-state
+  maxBytes: 65536
+  persistArtifacts: false
+  artifactMaxBytes: 1048576
 ---
 Investigate the requested task and open a reviewable draft PR on `factory/*`.
 ```

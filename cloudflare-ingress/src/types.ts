@@ -38,6 +38,12 @@ export interface ManifestTrigger {
   label?: string;
 }
 
+export interface ManifestRetry {
+  maxAttempts?: number;
+  cooldownMs?: number;
+  circuitBreakerThreshold?: number;
+}
+
 export interface ManifestAutomation {
   id: string;
   enabled: boolean;
@@ -49,6 +55,8 @@ export interface ManifestAutomation {
   timeout: string;
   approvalEnvironment?: string;
   trustCloudflareHmac?: boolean;
+  retry?: ManifestRetry;
+  stateEnabled?: boolean;
   triggers: ManifestTrigger[];
 }
 
@@ -62,6 +70,7 @@ export interface ManifestRoute {
   label?: string;
   runtime: string;
   concurrency: ConcurrencyMode;
+  retry?: ManifestRetry;
 }
 
 export interface ManifestCron {
@@ -72,6 +81,7 @@ export interface ManifestCron {
   triggerName?: string;
   runtime: string;
   concurrency: ConcurrencyMode;
+  retry?: ManifestRetry;
 }
 
 export interface ManifestTriggerDef {
@@ -169,7 +179,60 @@ export type IngressEventKind =
   | "webhook_rate_limited"
   | "webhook_rejected"
   | "webhook_ignored"
-  | "cron_dispatched";
+  | "webhook_blocked_guard"
+  | "cron_dispatched"
+  | "cron_blocked_guard"
+  | "receipt_recorded"
+  | "circuit_reset";
+
+export interface WorkItemGuardDecision {
+  allowed: boolean;
+  reason?: "circuit_open" | "cooldown" | "max_attempts";
+  attempts: number;
+  consecutiveFailures: number;
+  cooldownUntil?: number;
+}
+
+export interface WorkItemState {
+  itemKey: string;
+  automationId: string;
+  repo: string;
+  attempts: number;
+  consecutiveFailures: number;
+  cooldownUntil: number;
+  circuitOpen: boolean;
+  prNumber: number;
+  lastReceiptSha: string;
+  lastOutcome: string;
+  updatedAt: number;
+}
+
+export type ReceiptOutcome = "success" | "failure" | "check_failed" | "review_rejected";
+
+export interface ReceiptSummaryInput {
+  automationId: string;
+  repo: string;
+  itemKey: string;
+  harness: string;
+  outcome: ReceiptOutcome;
+  checksPassed: number;
+  checksFailed: number;
+  reviewVerdict: string;
+  durationMs: number;
+  prNumber: number;
+  receiptSha256: string;
+}
+
+export interface ReceiptSummary extends ReceiptSummaryInput {
+  id: number;
+  ts: number;
+}
+
+export interface OperationalState {
+  workItems: WorkItemState[];
+  recentReceipts: ReceiptSummary[];
+  openCircuits: number;
+}
 
 export interface IngressEvent {
   id: number;
@@ -280,6 +343,7 @@ export interface OverviewResponse {
     projectSecretsTotal: number;
     globalSkillsTotal: number;
     allowedActorsTotal: number;
+    openCircuits: number;
   };
   runtimes: RuntimeOverviewItem[];
   runnerStatusSource: "github" | "permission_required" | "unavailable";
@@ -291,6 +355,7 @@ export interface OverviewResponse {
   scheduledNext24h: ScheduledRunItem[];
   recentRuns: GitHubWorkflowRunSummary[];
   ingress: IngressStats;
+  operational: OperationalState;
   githubError?: string;
 }
 
@@ -303,6 +368,7 @@ export interface Env {
   INGRESS_GUARD: DurableObjectNamespace<IngressGuardDO>;
   GITHUB_WEBHOOK_SECRET: string;
   GITHUB_DISPATCH_TOKEN: string;
+  RECEIPT_CALLBACK_SECRET?: string;
   CONTROL_REPO: string;
   GITHUB_API_URL?: string;
   RATE_LIMIT_MAX_PER_HOUR?: string;

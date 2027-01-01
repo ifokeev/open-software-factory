@@ -22,6 +22,7 @@ import (
 	"github.com/ifokeev/open-software-factory/internal/policy"
 	"github.com/ifokeev/open-software-factory/internal/secrets"
 	"github.com/ifokeev/open-software-factory/internal/spec"
+	"github.com/ifokeev/open-software-factory/internal/state"
 )
 
 func TestSecurity_SecretExfiltrationDrill(t *testing.T) {
@@ -647,5 +648,176 @@ func TestSecurity_ChecksAndReviewPolicyEnforcement(t *testing.T) {
 		Workdir:     "/var/lib/osf/work/job-1/repo",
 	}); err == nil {
 		t.Fatal("expected VerifyRun to deny unlisted reviewer harness")
+	}
+}
+
+func TestSecurity_StateSecretLeakAndTraversalRefusal(t *testing.T) {
+	// 1. Broker rejects state JSON containing plaintext secret values, token signatures, or suspicious keys.
+	secretVal := "prod_stripe_secret_never_persist_9988"
+	for _, badPayload := range []string{
+		`{"cursor":{"note":"leaked ` + secretVal + `"}}`,
+		`{"data":{"gh":"ghp_AdvSecLeakProbeToken11223344556677"}}`,
+		`{"cursor":{"api_key":"hardcoded_literal_credential_xyz"}}`,
+	} {
+		_, _, err := state.ValidateAndMerge(nil, []byte(badPayload), state.MergeOptions{
+			AutomationID: "audit",
+			Project:      "app",
+			SecretsByKey: map[string]string{"STRIPE_KEY": secretVal},
+		})
+		if err == nil {
+			t.Fatalf("expected secret leak refusal for payload %s", badPayload)
+		}
+		if strings.Contains(err.Error(), secretVal) {
+			t.Fatalf("state validation error echoed secret literal: %v", err)
+		}
+	}
+
+	// 2. Artifact path traversal, protected dirs, and symlinks escaping OSF_ARTIFACTS_OUT_DIR are refused.
+	for _, badPath := range []string{"../escape.txt", "/etc/passwd", ".github/workflows/pwn.yml", ".git/hooks/pre-commit"} {
+		if _, _, err := state.ValidateAndMerge(nil, []byte(`{"artifacts":[{"path":"`+badPath+`"}]}`), state.MergeOptions{
+			AutomationID: "audit",
+			Project:      "app",
+		}); err == nil {
+			t.Fatalf("expected artifact path refusal for %q", badPath)
+		}
+	}
+
+	tmp := t.TempDir()
+	outsideFile := filepath.Join(tmp, "host-secret.txt")
+	_ = os.WriteFile(outsideFile, []byte("host-private"), 0o644)
+	artOut := filepath.Join(tmp, "artifacts-out")
+	_ = os.MkdirAll(artOut, 0o755)
+	_ = os.Symlink(outsideFile, filepath.Join(artOut, "link.txt"))
+	if _, _, err := state.ValidateAndMerge(nil, []byte(`{"cursor":{"ok":true}}`), state.MergeOptions{
+		AutomationID:     "audit",
+		Project:          "app",
+		PersistArtifacts: true,
+		ArtifactsOutDir:  artOut,
+	}); err == nil {
+		t.Fatal("expected symlink escape in OSF_ARTIFACTS_OUT_DIR to be refused")
+	}
+
+	// 3. state.branch: main or master is rejected by spec.ValidateDir.
+	for _, badBranch := range []string{"main", "master"} {
+		fdir := filepath.Join(tmp, "factory-"+badBranch)
+		_ = os.MkdirAll(filepath.Join(fdir, "secrets"), 0o755)
+		_ = os.MkdirAll(filepath.Join(fdir, "runtimes"), 0o755)
+		_ = os.MkdirAll(filepath.Join(fdir, "automations"), 0o755)
+		_ = os.WriteFile(filepath.Join(fdir, "factory.yaml"), []byte(`schemaVersion: "osfs/0.1"
+name: test
+github:
+  allowedActorIds: [11111]
+  branchPrefix: "factory/"
+  draftPrOnly: true
+projects:
+  app:
+    repo: "org/app"
+    defaultRuntime: vm
+defaults:
+  harness: codex
+  timeout: 15m
+  maxConcurrentRuns: 1
+`), 0o644)
+		_ = os.WriteFile(filepath.Join(fdir, "secrets/envp.yaml"), []byte("type: env\nprefix: \"OSF_\"\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(fdir, "runtimes/vm.yaml"), []byte(`location: remote
+os: linux
+arch: x86_64
+slots: 1
+isolation: vm
+runnerLabels: ["self-hosted", "osf"]
+harnesses:
+  codex:
+    command: codex
+    authMode: subscription
+    sandboxMode: workspace-write
+projects: [app]
+`), 0o644)
+		_ = os.WriteFile(filepath.Join(fdir, "automations/job.md"), []byte(`---
+project: app
+concurrency: queue
+triggers: [manual]
+state:
+  enabled: true
+  branch: "`+badBranch+`"
+---
+Run audit.
+`), 0o644)
+		if _, err := spec.ValidateDir(fdir); err == nil {
+			t.Fatalf("expected state.branch=%q to fail ValidateDir", badBranch)
+		}
+	}
+
+	// 4. ScrubMasterEnv strips OSF_RECEIPT_CALLBACK_SECRET from child agent environments.
+	scrubbed := policy.ScrubMasterEnv([]string{
+		"PATH=/usr/bin",
+		"OSF_RECEIPT_CALLBACK_SECRET=super_secret_cb_token",
+	}, nil)
+	for _, entry := range scrubbed {
+		if strings.HasPrefix(entry, "OSF_RECEIPT_CALLBACK_SECRET=") {
+			t.Fatalf("OSF_RECEIPT_CALLBACK_SECRET leaked through ScrubMasterEnv: %q", entry)
+		}
+	}
+
+	// 5. Compiled manifest stays zero-knowledge even when retry & state are configured.
+	goodDir := filepath.Join(tmp, "factory-zk-state")
+	_ = os.MkdirAll(filepath.Join(goodDir, "secrets"), 0o755)
+	_ = os.MkdirAll(filepath.Join(goodDir, "runtimes"), 0o755)
+	_ = os.MkdirAll(filepath.Join(goodDir, "automations"), 0o755)
+	_ = os.WriteFile(filepath.Join(goodDir, "factory.yaml"), []byte(`schemaVersion: "osfs/0.1"
+name: test
+github:
+  allowedActorIds: [11111]
+  branchPrefix: "factory/"
+  draftPrOnly: true
+projects:
+  app:
+    repo: "org/app"
+    defaultRuntime: vm
+defaults:
+  harness: codex
+  timeout: 15m
+  maxConcurrentRuns: 1
+`), 0o644)
+	_ = os.WriteFile(filepath.Join(goodDir, "secrets/envp.yaml"), []byte("type: env\nprefix: \"OSF_\"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(goodDir, "runtimes/vm.yaml"), []byte(`location: remote
+os: linux
+arch: x86_64
+slots: 1
+isolation: vm
+runnerLabels: ["self-hosted", "osf"]
+harnesses:
+  codex:
+    command: codex
+    authMode: subscription
+    sandboxMode: workspace-write
+projects: [app]
+`), 0o644)
+	_ = os.WriteFile(filepath.Join(goodDir, "automations/job.md"), []byte(`---
+project: app
+concurrency: queue
+triggers: [manual]
+retry:
+  maxAttempts: 3
+  cooldown: 5m
+  circuitBreakerThreshold: 2
+state:
+  enabled: true
+  branch: "custom-secret-state-branch-name"
+  persistArtifacts: true
+---
+CONFIDENTIAL_STATE_PROMPT
+`), 0o644)
+	tree, err := spec.ValidateDir(goodDir)
+	if err != nil {
+		t.Fatalf("ValidateDir goodDir: %v", err)
+	}
+	manifest, err := spec.CompileManifest(tree)
+	if err != nil {
+		t.Fatalf("CompileManifest goodDir: %v", err)
+	}
+	rawManifest, _ := json.Marshal(manifest)
+	if strings.Contains(string(rawManifest), "custom-secret-state-branch-name") ||
+		strings.Contains(string(rawManifest), "CONFIDENTIAL_STATE_PROMPT") {
+		t.Fatalf("manifest leaked private state branch or prompt: %s", string(rawManifest))
 	}
 }
