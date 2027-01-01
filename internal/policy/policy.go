@@ -67,18 +67,86 @@ func CompileRunnerPolicy(tree *spec.FactoryTree, runtimeName, controlRepo, workd
 		return nil, err
 	}
 
+	var allowedStores map[string]spec.AllowedArtifactStore
+	if len(tree.ArtifactStores) > 0 {
+		allowedStores = make(map[string]spec.AllowedArtifactStore)
+		for _, auto := range tree.Automations {
+			if !slices.Contains(rt.Projects, auto.Project) || auto.State == nil {
+				continue
+			}
+			storeID := strings.TrimSpace(auto.State.Artifacts)
+			if storeID == "" {
+				continue
+			}
+			st, ok := tree.ArtifactStores[storeID]
+			if !ok {
+				continue
+			}
+			allowedStores[storeID] = spec.AllowedArtifactStore{
+				Type:   st.Type,
+				Target: ArtifactStoreTarget(st),
+				Prefix: st.EffectivePrefix(),
+			}
+		}
+		if len(allowedStores) == 0 {
+			allowedStores = nil
+		}
+	}
+
 	return &spec.RunnerPolicy{
-		SchemaVersion:    spec.SchemaVersion,
-		RuntimeName:      runtimeName,
-		ControlRepo:      controlRepo,
-		AllowedRepos:     repos,
-		AllowedActorIds:  actors,
-		AllowedHarnesses: harnesses,
-		WorkdirRoot:      workdirRoot,
-		BranchPrefix:     tree.Factory.GitHub.BranchPrefix,
-		DraftPROnly:      tree.Factory.GitHub.DraftPROnly,
-		SpecSHA256:       specHash,
+		SchemaVersion:         spec.SchemaVersion,
+		RuntimeName:           runtimeName,
+		ControlRepo:           controlRepo,
+		AllowedRepos:          repos,
+		AllowedActorIds:       actors,
+		AllowedHarnesses:      harnesses,
+		WorkdirRoot:           workdirRoot,
+		BranchPrefix:          tree.Factory.GitHub.BranchPrefix,
+		DraftPROnly:           tree.Factory.GitHub.DraftPROnly,
+		SpecSHA256:            specHash,
+		AllowedArtifactStores: allowedStores,
 	}, nil
+}
+
+// ArtifactStoreTarget returns the pinned canonical destination target for an ArtifactStore.
+func ArtifactStoreTarget(st spec.ArtifactStore) string {
+	switch st.Type {
+	case "r2", "s3", "gcs":
+		return strings.TrimSpace(st.Bucket)
+	case "git-repo":
+		return strings.TrimSpace(st.Repo)
+	case "cloudflare-artifacts":
+		return strings.TrimSpace(st.AccountID) + "/" + strings.TrimSpace(st.Namespace)
+	case "local":
+		return filepath.Clean(strings.TrimSpace(st.Path))
+	default:
+		return ""
+	}
+}
+
+// VerifyArtifactStore verifies an external artifact store against host-immutable runner-policy.yaml.
+func VerifyArtifactStore(pol *spec.RunnerPolicy, storeID string, st spec.ArtifactStore) error {
+	if pol == nil {
+		return fmt.Errorf("runner policy is required")
+	}
+	if len(pol.AllowedArtifactStores) == 0 {
+		return fmt.Errorf("policy denied: artifact store %q is not listed in allowedArtifactStores", storeID)
+	}
+	allowed, ok := pol.AllowedArtifactStores[storeID]
+	if !ok {
+		return fmt.Errorf("policy denied: artifact store %q is not listed in allowedArtifactStores", storeID)
+	}
+	if allowed.Type != st.Type {
+		return fmt.Errorf("policy denied: artifact store %q type %q does not match policy type %q", storeID, st.Type, allowed.Type)
+	}
+	actualTarget := ArtifactStoreTarget(st)
+	if allowed.Target != actualTarget {
+		return fmt.Errorf("policy denied: artifact store %q target %q does not match policy target %q", storeID, actualTarget, allowed.Target)
+	}
+	if allowed.Prefix != "" && allowed.Prefix != st.EffectivePrefix() {
+		return fmt.Errorf("policy denied: artifact store %q prefix %q does not match policy prefix %q", storeID, st.EffectivePrefix(), allowed.Prefix)
+	}
+	return nil
 }
 
 // ComputeTreeSHA256 delegates to spec.ComputeTreeSHA256 so runner policy and compiled

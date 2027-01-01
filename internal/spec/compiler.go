@@ -27,6 +27,7 @@ func ComputeTreeSHA256(rootDir string) (string, error) {
 	for _, glob := range []string{
 		filepath.Join(rootDir, "secrets", "*.yaml"),
 		filepath.Join(rootDir, "triggers", "*.yaml"),
+		filepath.Join(rootDir, "artifacts", "*.yaml"),
 		filepath.Join(rootDir, "runtimes", "*.yaml"),
 		filepath.Join(rootDir, "automations", "*.md"),
 		filepath.Join(rootDir, "skills", "*", "SKILL.md"),
@@ -184,13 +185,30 @@ func CompileManifest(tree *FactoryTree) (*Manifest, error) {
 	}
 	sort.Strings(providerTypes)
 
-	manifest.Inventory = &ManifestInventory{
+	storeTypeSet := make(map[string]struct{}, len(tree.ArtifactStores))
+	for _, st := range tree.ArtifactStores {
+		if st.Type != "" {
+			storeTypeSet[st.Type] = struct{}{}
+		}
+	}
+	storeTypes := make([]string, 0, len(storeTypeSet))
+	for t := range storeTypeSet {
+		storeTypes = append(storeTypes, t)
+	}
+	sort.Strings(storeTypes)
+
+	inv := &ManifestInventory{
 		SecretProvidersCount: len(tree.Factory.SecretProviders),
 		SecretProviderTypes:  providerTypes,
 		ProjectSecretsCount:  totalProjectSecrets,
 		GlobalSkills:         SortedKeys(tree.Skills),
 		AllowedActorsCount:   len(actorIDs),
 	}
+	if len(tree.ArtifactStores) > 0 {
+		inv.ArtifactStoresCount = len(tree.ArtifactStores)
+		inv.ArtifactStoreTypes = storeTypes
+	}
+	manifest.Inventory = inv
 
 	for _, autoID := range SortedKeys(tree.Automations) {
 		auto := tree.Automations[autoID]

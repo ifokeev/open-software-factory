@@ -173,6 +173,10 @@ export interface WorkerDeps {
   now?: () => number;
 }
 
+function isDryRunDispatchActive(env: Pick<Env, "DRY_RUN_DISPATCH" | "DASHBOARD_DEV_BYPASS_ACCESS">): boolean {
+  return env.DRY_RUN_DISPATCH === "true" && env.DASHBOARD_DEV_BYPASS_ACCESS === "true";
+}
+
 function logEvent(fields: Record<string, unknown>): void {
   console.log(JSON.stringify({ ts: new Date().toISOString(), ...fields }));
 }
@@ -795,6 +799,7 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
         }
 
         const maxPerHour = wh.rateLimitPerHour ?? envMaxPerHour;
+        const dryRun = isDryRunDispatchActive(env);
         const dispatched: string[] = [];
         const statsGuard = env.INGRESS_GUARD.getByName("stats:global");
         for (const route of routes) {
@@ -869,22 +874,24 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
             return jsonResponse({ status: "ignored", reason: "duplicate" }, 200);
           }
 
-          await dispatchWorkflow(
-            env,
-            {
-              automationId: route.automationId,
-              repo: route.repo,
-              triggerType: "webhook",
-              webhookSource: source,
-              event: normalized.event,
-              label: normalized.label ?? "",
-              externalId: "",
-              actorId: String(normalized.actorId),
-              itemNumber: String(normalized.itemNumber),
-              deliveryId,
-            },
-            fetchImpl,
-          );
+          if (!dryRun) {
+            await dispatchWorkflow(
+              env,
+              {
+                automationId: route.automationId,
+                repo: route.repo,
+                triggerType: "webhook",
+                webhookSource: source,
+                event: normalized.event,
+                label: normalized.label ?? "",
+                externalId: "",
+                actorId: String(normalized.actorId),
+                itemNumber: String(normalized.itemNumber),
+                deliveryId,
+              },
+              fetchImpl,
+            );
+          }
           if (typeof statsGuard.recordWorkItemAttempt === "function") {
             await statsGuard.recordWorkItemAttempt(itemKey, route.automationId, route.repo, nowMs);
           }
@@ -894,7 +901,7 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
             "webhook_dispatched",
             route.automationId,
             route.repo,
-            `${normalized.event}${normalized.itemNumber ? ` #${normalized.itemNumber}` : ""}`,
+            `${normalized.event}${normalized.itemNumber ? ` #${normalized.itemNumber}` : ""}${dryRun ? " (dry-run)" : ""}`,
             source,
             deliveryId,
           );
@@ -908,10 +915,11 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
             actorId: normalized.actorId,
             itemNumber: normalized.itemNumber,
             deliveryId,
+            ...(dryRun ? { dryRun: true } : {}),
           });
         }
 
-        return jsonResponse({ status: "dispatched", source, dispatched }, 202);
+        return jsonResponse({ status: "dispatched", source, dispatched, ...(dryRun ? { dryRun: true } : {}) }, 202);
       }
 
       // Generic webhook provider (HMAC-SHA256 or Bearer token).
@@ -978,6 +986,7 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
 
       const defaultActorId = String(manifest.allowedActorIds[0] ?? 0);
       const maxPerHour = wh.rateLimitPerHour ?? envMaxPerHour;
+      const dryRun = isDryRunDispatchActive(env);
       const dispatched: string[] = [];
       const statsGuard = env.INGRESS_GUARD.getByName("stats:global");
 
@@ -1040,28 +1049,31 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
         }
 
         // Dispatch strictly bounded reference pointers (never raw webhook payloads).
-        await dispatchWorkflow(
-          env,
-          {
-            automationId: route.automationId,
-            repo: route.repo,
-            triggerType: "webhook",
-            webhookSource: source,
-            event: eventName,
-            label: "",
-            externalId,
-            actorId: defaultActorId,
-            itemNumber: "0",
-            deliveryId,
-          },
-          fetchImpl,
-        );
+        if (!dryRun) {
+          await dispatchWorkflow(
+            env,
+            {
+              automationId: route.automationId,
+              repo: route.repo,
+              triggerType: "webhook",
+              webhookSource: source,
+              event: eventName,
+              label: "",
+              externalId,
+              actorId: defaultActorId,
+              itemNumber: "0",
+              deliveryId,
+            },
+            fetchImpl,
+          );
+        }
         if (typeof statsGuard.recordWorkItemAttempt === "function") {
           await statsGuard.recordWorkItemAttempt(itemKey, route.automationId, route.repo, nowMs);
         }
 
         const detailParts = [eventName || "webhook"];
         if (externalId) detailParts.push(externalId);
+        if (dryRun) detailParts.push("(dry-run)");
         await recordGlobalEvent(
           env,
           nowMs,
@@ -1081,10 +1093,11 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
           repo: route.repo,
           externalId,
           deliveryId,
+          ...(dryRun ? { dryRun: true } : {}),
         });
       }
 
-      return jsonResponse({ status: "dispatched", source, dispatched }, 202);
+      return jsonResponse({ status: "dispatched", source, dispatched, ...(dryRun ? { dryRun: true } : {}) }, 202);
     },
 
     async scheduled(controller: ScheduledController, env: Env): Promise<void> {
@@ -1092,6 +1105,7 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
       const minuteKey = utcMinuteKey(fireDate);
       const nowMs = fireDate.getTime();
       const defaultActorId = String(manifest.allowedActorIds[0] ?? 0);
+      const dryRun = isDryRunDispatchActive(env);
       const statsGuard = env.INGRESS_GUARD.getByName("stats:global");
 
       for (const job of manifest.cronJobs) {
@@ -1123,22 +1137,24 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
         }
 
         const deliveryId = `cron:${job.automationId}:${minuteKey}`;
-        await dispatchWorkflow(
-          env,
-          {
-            automationId: job.automationId,
-            repo: job.repo,
-            triggerType: "cron",
-            webhookSource: "",
-            event: "",
-            label: "",
-            externalId: "",
-            actorId: defaultActorId,
-            itemNumber: "0",
-            deliveryId,
-          },
-          fetchImpl,
-        );
+        if (!dryRun) {
+          await dispatchWorkflow(
+            env,
+            {
+              automationId: job.automationId,
+              repo: job.repo,
+              triggerType: "cron",
+              webhookSource: "",
+              event: "",
+              label: "",
+              externalId: "",
+              actorId: defaultActorId,
+              itemNumber: "0",
+              deliveryId,
+            },
+            fetchImpl,
+          );
+        }
         if (typeof statsGuard.recordWorkItemAttempt === "function") {
           await statsGuard.recordWorkItemAttempt(itemKey, job.automationId, job.repo, nowMs);
         }
@@ -1148,7 +1164,7 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
           "cron_dispatched",
           job.automationId,
           job.repo,
-          `cron ${job.cron} (${minuteKey})`,
+          `cron ${job.cron} (${minuteKey})${dryRun ? " (dry-run)" : ""}`,
           "cron",
           deliveryId,
         );
@@ -1159,6 +1175,7 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
           repo: job.repo,
           minuteKey,
           deliveryId,
+          ...(dryRun ? { dryRun: true } : {}),
         });
       }
     },

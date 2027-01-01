@@ -10,6 +10,7 @@ Canonical JSON Schema Draft 2020-12 definitions live in [../schemas/](../schemas
 | `secrets/<id>.yaml` | Scoped secret provider definitions (zero plaintext credentials) | [secret-provider.schema.json](../schemas/secret-provider.schema.json) |
 | `secrets/*.enc.yaml` | Optional Git-committed SOPS-encrypted files (validated to require `sops:` + `ENC[...]`) | — |
 | `triggers/<name>.yaml` | Reusable Cloudflare webhooks (`type: webhook`) & UTC crons (`type: cron`) | [trigger.schema.json](../schemas/trigger.schema.json) |
+| `artifacts/<id>.yaml` | Pluggable external artifact & cross-run state stores (zero plaintext secrets) | [artifact-store.schema.json](../schemas/artifact-store.schema.json) |
 | `runtimes/<name>.yaml` | Registered VM execution hosts, harness binaries, runner labels, allowed projects | [runtime.schema.json](../schemas/runtime.schema.json) |
 | `automations/<id>.md` | YAML frontmatter (triggers, project, concurrency) + Markdown prompt body | [automation.schema.json](../schemas/automation.schema.json) |
 | `skills/<slug>/SKILL.md` | Global skills staged read-only into `CODEX_HOME/skills` when not overridden locally | — |
@@ -105,6 +106,45 @@ Defines one Cloudflare trigger entry—either a webhook endpoint (`POST /webhook
 | `rateLimitPerHour` | integer (>= 1) | No | Optional hourly IngressGuardDO rate limit override for this webhook trigger. |
 <!-- END:SCHEMA_TABLE -->
 
+Remember: `auth.secretBinding` names a secret configured in Cloudflare Worker secrets—never put the secret string in YAML.
+
+## `artifacts/<id>.yaml`
+
+Defines one pluggable external artifact and cross-run state store referenced by `state.artifacts` in `automations/<id>.md`. Only `<provider>://<path>` secret URIs from `secrets/<id>.yaml` are permitted under `auth`—never plaintext tokens, keys, or service-account JSON. Non-YAML files and subdirectories inside `artifacts/` are rejected, store IDs cannot contain `__`, and `cloudflare-artifacts` stores also forbid `__` in `prefix`.
+
+<!-- BEGIN:SCHEMA_TABLE artifact-store.schema.json -->
+| Key | Type / Values | Required | Description |
+| --- | --- | --- | --- |
+| `description` | string | No | Optional human-readable description of this artifact store. |
+| `type` | `r2`, `s3`, `gcs`, `git-repo`, `cloudflare-artifacts`, `local` | Yes | Artifact storage backend type (zero plaintext credentials stored in YAML). |
+| `accountId` | string | If `type=r2`, `type=cloudflare-artifacts` | Cloudflare account ID (required for type=r2 and type=cloudflare-artifacts). |
+| `bucket` | string | If `type=r2`, `type=s3`, `type=gcs` | Object storage bucket name (required for type=r2, type=s3, and type=gcs). |
+| `region` | string | If `type=s3` | AWS or S3-compatible region (required for type=s3). |
+| `endpoint` | string | No | Optional custom S3-compatible or local-shim HTTP(S) endpoint URL. |
+| `forcePathStyle` | boolean (default `false`) | No | Use path-style S3 addressing (useful for MinIO, self-hosted S3, and local shims). |
+| `repo` | string | If `type=git-repo` | Dedicated private GitHub repository (`owner/name`) for type=git-repo. Pattern: `^[^/\s]+/[^/\s]+$`. |
+| `namespace` | string | If `type=cloudflare-artifacts` | Cloudflare Artifacts namespace (required for type=cloudflare-artifacts). |
+| `branch` | string (default `main`) | No | Target Git branch for type=git-repo or type=cloudflare-artifacts. Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,63}$`. |
+| `path` | string | If `type=local` | Host directory path outside `workdirRoot` (required for type=local). |
+| `prefix` | string (default `state/`) | No | Hard key or directory prefix ceiling scoping every automation/project inside this store. |
+| `auth` | object | If `type=r2`, `type=s3`, `type=gcs`, `type=cloudflare-artifacts` | Credential reference configuration reusing `secrets/<id>.yaml` `<provider>://<path>` URIs. |
+<!-- END:SCHEMA_TABLE -->
+
+<!-- osf-schema: artifact-store -->
+```yaml
+# artifacts/r2-state.yaml
+description: "Shared R2 bucket for cross-run cursors and build artifacts"
+type: r2
+accountId: "0123456789abcdef0123456789abcdef"
+bucket: "osf-artifacts-prod"
+prefix: "state/"
+auth:
+  type: temp-credentials
+  ttl: 15m
+  apiTokenRef: "op-app://cloudflare/r2-token-mint"
+  parentAccessKeyIdRef: "op-app://cloudflare/r2-parent-access-key-id"
+```
+
 ## `runtimes/<name>.yaml`
 
 Defines one execution VM. The filename stem becomes `<name>`.
@@ -192,15 +232,17 @@ retry:
   circuitBreakerThreshold: 3
 state:
   enabled: true
+  artifacts: r2-state            # Optional artifacts/<id>.yaml store (defaults to orphan git branch)
+  attachMode: sync               # "sync" (download into OSF_ARTIFACTS_IN_DIR) | "presigned-read" (short-lived GET URLs)
   branch: osf-state
   maxBytes: 65536
   persistArtifacts: true
-  artifactMaxBytes: 1048576
+  artifactMaxBytes: 1048576      # Up to 104857600 (100 MiB) when backed by an external store
 ---
 Inspect the cursor in `$OSF_STATE_IN`, perform incremental work, and write updated cursor/artifact references to `$OSF_STATE_OUT`.
 ```
 
-When `state.enabled: true` is set, the VM broker (`osf-run`) exposes read-only `$OSF_STATE_IN` (`osf-state/0.1` JSON containing `cursor`, `artifacts`, and `data`), writable `$OSF_STATE_OUT`, read-only prior artifacts in `$OSF_ARTIFACTS_IN_DIR`, and writable `$OSF_ARTIFACTS_OUT_DIR` (when `persistArtifacts: true`). The broker validates JSON size, path containment, and scans for secret leaks before committing to `--state-dir` or the isolated orphan branch (never `main` or `master`).
+When `state.enabled: true` is set, the VM broker (`osf-run`) exposes read-only `$OSF_STATE_IN` (`osf-state/0.1` JSON containing `cursor`, `artifacts`, and `data`), writable `$OSF_STATE_OUT`, read-only prior artifacts in `$OSF_ARTIFACTS_IN_DIR` (or short-lived `downloadUrl` entries when `attachMode: presigned-read` is selected on `r2`, `s3`, or `gcs` stores), and writable `$OSF_ARTIFACTS_OUT_DIR` (when `persistArtifacts: true`). The broker validates JSON size, path containment, and scans for secret leaks before saving to the configured `artifacts/<id>.yaml` store, `--state-dir`, or the isolated orphan branch (never `main` or `master`).
 
 ## `skills/<slug>/SKILL.md`
 
@@ -232,6 +274,7 @@ At run time, if the target repository contains `.agents/skills/<slug>`, `.codex/
 | `branchPrefix` | string | Yes | Required PR branch prefix enforced on push. |
 | `draftPrOnly` | boolean | Yes | Enforce Draft PR creation without merging. |
 | `specSha256` | string | No | Expected SHA-256 fingerprint of signed factory spec files for drift detection. Pattern: `^[0-9a-fA-F]{64}$`. |
+| `allowedArtifactStores` | object | No | Pinned external artifact stores (`id -> {type, target, prefix}`) permitted on this VM. |
 <!-- END:SCHEMA_TABLE -->
 
 - **Compiled manifest** ([manifest.schema.json](../schemas/manifest.schema.json)): Produced by `osf compile` with zero prompts, vaults, URIs, SSH coordinates, or secret values:

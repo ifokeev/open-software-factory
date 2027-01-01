@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ifokeev/open-software-factory/internal/artifacts"
 	"github.com/ifokeev/open-software-factory/internal/bootstrap"
 	"github.com/ifokeev/open-software-factory/internal/completions"
 	"github.com/ifokeev/open-software-factory/internal/dashboard"
@@ -19,6 +20,7 @@ import (
 	"github.com/ifokeev/open-software-factory/internal/harness"
 	"github.com/ifokeev/open-software-factory/internal/mcp"
 	"github.com/ifokeev/open-software-factory/internal/scaffold"
+	"github.com/ifokeev/open-software-factory/internal/secrets"
 	"github.com/ifokeev/open-software-factory/internal/selfupdate"
 	"github.com/ifokeev/open-software-factory/internal/spec"
 	"github.com/ifokeev/open-software-factory/internal/state"
@@ -101,12 +103,12 @@ Usage:
   osf upgrade [dir] [--tool <list>] [--workflows] [--dry-run] [--json]  Refresh bundled skills, rules & workflows
   osf validate [dir] [--json]                                          Validate factory.yaml, triggers, runtimes, automations & skills
   osf compile [dir] [--out manifest.json] [--json]                     Compile deterministic routes & UTC crons for Cloudflare
-  osf doctor [all|secrets|providers|ingress|runtimes] [dir] [flags]    Run read-only, value-free preflight diagnostics
-  osf status [dir] [flags]                                             Show automations, 24h UTC schedule, recent runs & runtime health
-  osf harnesses [--json]                                               List all built-in coding agent harness adapters & aliases
-  osf resolve-dispatch [flags]                                         Validate workflow_dispatch inputs and print execution plan
-  osf runtime <bootstrap|status|revoke> <name> [flags]                 Commission, inspect, or revoke an isolated Linux VM runtime
-  osf state <list|show|reset> [automation-id] [dir] [flags]            Inspect or reset persisted cross-run automation state
+  osf doctor [all|secrets|providers|artifacts|ingress|runtimes] [dir] [flags]    Run read-only, value-free preflight diagnostics
+  osf status [dir] [flags]                                                       Show automations, 24h UTC schedule, recent runs & runtime health
+  osf harnesses [--json]                                                         List all built-in coding agent harness adapters & aliases
+  osf resolve-dispatch [flags]                                                   Validate workflow_dispatch inputs and print execution plan
+  osf runtime <bootstrap|status|revoke> <name> [flags]                           Commission, inspect, or revoke an isolated Linux VM runtime
+  osf state <list|show|reset> [automation-id] [dir] [--store id] [flags]         Inspect or reset persisted cross-run automation state
   osf dashboard [dir] [--host 127.0.0.1] [--port 8787] [--no-github]   Serve local read-only Web dashboard
   osf mcp [dir]                                                        Run read-only stdio JSON-RPC 2.0 MCP server
   osf update [--check] [--version tag] [--include-runner] [--json]     Self-update osf with checksum verification
@@ -353,7 +355,8 @@ func cmdDoctor(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	factoryDir := fs.String("factory-dir", "", "Path to factory repository root")
 	manifestPath := fs.String("manifest", "", "Optional compiled manifest.json path to verify parity against")
-	probe := fs.Bool("probe", false, "Execute read-only live auth probes for CLI secret providers")
+	probe := fs.Bool("probe", false, "Execute read-only live auth probes for CLI secret providers and artifact stores")
+	localShim := fs.Bool("local-shim", false, "Run loopback SigV4 S3 smoke test for artifact stores (zero cloud credentials)")
 	asJSON := fs.Bool("json", false, "Emit doctor report as JSON")
 
 	valued := map[string]bool{"factory-dir": true, "manifest": true}
@@ -383,6 +386,7 @@ func cmdDoctor(args []string, stdout io.Writer) error {
 		Scope:          scope,
 		ManifestPath:   *manifestPath,
 		ProbeProviders: *probe,
+		LocalShim:      *localShim,
 	})
 	if err != nil {
 		return err
@@ -883,26 +887,50 @@ func cmdState(args []string, stdout io.Writer) error {
 	projectFlag := fs.String("project", "", "Project ID (auto-detected from automation frontmatter when omitted)")
 	branchFlag := fs.String("branch", "", "State branch name (defaults to automation state.branch or 'osf-state')")
 	stateDir := fs.String("state-dir", "", "Optional local state directory overriding orphan Git branch")
+	storeFlag := fs.String("store", "", "Artifact store ID from artifacts/<id>.yaml (defaults to automation state.artifacts when set)")
 	asJSON := fs.Bool("json", false, "Emit state output as JSON")
 
 	valued := map[string]bool{
-		"factory-dir": true, "project": true, "branch": true, "state-dir": true,
+		"factory-dir": true, "project": true, "branch": true, "state-dir": true, "store": true,
 	}
 	if err := fs.Parse(normalizeArgs(rest, valued)); err != nil {
 		return err
 	}
 
-	resolveStore := func(dir, branch string) state.Store {
+	ctx := context.Background()
+	resolveStore := func(dir, branch, storeID string, tree *spec.FactoryTree) (state.Store, error) {
 		if strings.TrimSpace(*stateDir) != "" {
-			return &state.FileStore{BaseDir: *stateDir}
+			return &state.FileStore{BaseDir: *stateDir}, nil
+		}
+		if id := strings.TrimSpace(storeID); id != "" {
+			if tree == nil {
+				loaded, err := spec.ValidateDir(dir)
+				if err != nil {
+					return nil, err
+				}
+				tree = loaded
+			}
+			storeSpec, ok := tree.ArtifactStores[id]
+			if !ok {
+				return nil, fmt.Errorf("artifact store %q not found under %s/artifacts/", id, dir)
+			}
+			resStore, err := artifacts.ResolveStore(ctx, artifacts.ResolveOptions{
+				Factory:         tree.Factory,
+				StoreID:         id,
+				StoreSpec:       storeSpec,
+				SecretsRegistry: secrets.NewDefaultRegistry(nil),
+			})
+			if err != nil {
+				return nil, err
+			}
+			return resStore.Store, nil
 		}
 		if strings.TrimSpace(branch) == "" {
 			branch = state.DefaultBranch
 		}
-		return &state.OrphanBranchStore{RepoDir: dir, Branch: branch}
+		return &state.OrphanBranchStore{RepoDir: dir, Branch: branch}, nil
 	}
 
-	ctx := context.Background()
 	switch sub {
 	case "list":
 		dir := "."
@@ -911,7 +939,10 @@ func cmdState(args []string, stdout io.Writer) error {
 		} else if fs.NArg() > 0 {
 			dir = fs.Arg(0)
 		}
-		store := resolveStore(dir, *branchFlag)
+		store, err := resolveStore(dir, *branchFlag, *storeFlag, nil)
+		if err != nil {
+			return err
+		}
 		items, err := store.List(ctx)
 		if err != nil {
 			return err
@@ -935,7 +966,7 @@ func cmdState(args []string, stdout io.Writer) error {
 
 	case "show", "reset":
 		if fs.NArg() < 1 {
-			return fmt.Errorf("usage: osf state %s <automation-id> [dir] [--project <id>] [--branch <name>] [--state-dir <path>] [--json]", sub)
+			return fmt.Errorf("usage: osf state %s <automation-id> [dir] [--project <id>] [--branch <name>] [--state-dir <path>] [--store <id>] [--json]", sub)
 		}
 		autoID := fs.Arg(0)
 		dir := "."
@@ -947,7 +978,10 @@ func cmdState(args []string, stdout io.Writer) error {
 
 		project := *projectFlag
 		branch := *branchFlag
+		storeID := *storeFlag
+		var loadedTree *spec.FactoryTree
 		if tree, err := spec.LoadFactoryTree(dir); err == nil {
+			loadedTree = tree
 			if auto, ok := tree.Automations[autoID]; ok {
 				if project == "" {
 					project = auto.Project
@@ -955,12 +989,18 @@ func cmdState(args []string, stdout io.Writer) error {
 				if branch == "" && auto.State != nil {
 					branch = auto.State.EffectiveBranch()
 				}
+				if storeID == "" && auto.State != nil {
+					storeID = auto.State.Artifacts
+				}
 			}
 		}
 		if project == "" {
 			return fmt.Errorf("--project is required when automation %q cannot be resolved from %s", autoID, dir)
 		}
-		store := resolveStore(dir, branch)
+		store, err := resolveStore(dir, branch, storeID, loadedTree)
+		if err != nil {
+			return err
+		}
 
 		if sub == "reset" {
 			if err := store.Reset(ctx, autoID, project); err != nil {

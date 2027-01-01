@@ -170,3 +170,86 @@ cron: "0 5 * * *"
 		t.Fatalf("expected 1 unused trigger warning, got %+v", rep.Findings)
 	}
 }
+
+func TestDoctorArtifactsScopeAndLocalShim(t *testing.T) {
+	dir := makeHealthyFactory(t)
+	storePath := filepath.Join(t.TempDir(), "state-root")
+	writeTestFile(t, dir, "artifacts/unused-local.yaml", `type: local
+path: "`+storePath+`"
+prefix: "state/"
+`)
+	rep, err := Run(context.Background(), Options{
+		FactoryDir: dir,
+		Scope:      ScopeArtifacts,
+		LocalShim:  true,
+	})
+	if err != nil {
+		t.Fatalf("doctor.Run artifacts: %v", err)
+	}
+	if !rep.Summary.OK || rep.Summary.Fail != 0 {
+		t.Fatalf("expected OK artifacts report, got summary=%+v findings=%+v", rep.Summary, rep.Findings)
+	}
+	if rep.Summary.Warn != 1 {
+		t.Fatalf("expected 1 unused store warning, got %+v", rep.Findings)
+	}
+	var sawShim, sawUnused bool
+	for _, f := range rep.Findings {
+		if f.Check == "artifacts.local_shim" && f.Status == StatusPass {
+			sawShim = true
+		}
+		if f.Check == "artifacts.unused_store" && f.Status == StatusWarn {
+			sawUnused = true
+		}
+	}
+	if !sawShim || !sawUnused {
+		t.Fatalf("expected artifacts.local_shim pass and artifacts.unused_store warn, got %+v", rep.Findings)
+	}
+}
+
+func TestDoctorDispatchMatrix(t *testing.T) {
+	dir := makeHealthyFactory(t)
+	rep, err := Run(context.Background(), Options{
+		FactoryDir: dir,
+		Scope:      ScopeIngress,
+	})
+	if err != nil {
+		t.Fatalf("doctor.Run ingress: %v", err)
+	}
+	var sawMatrixPass bool
+	for _, f := range rep.Findings {
+		if f.Check == "ingress.dispatch_matrix" && f.Status == StatusPass {
+			sawMatrixPass = true
+		}
+	}
+	if !sawMatrixPass {
+		t.Fatalf("expected ingress.dispatch_matrix pass, got %+v", rep.Findings)
+	}
+
+	// Remove the trigger referenced by the automation -> spec validation or dispatch matrix fails cleanly.
+	writeTestFile(t, dir, "automations/fix.md", `---
+project: app
+concurrency: queue
+triggers:
+  - name: github
+    event: issue_labeled
+---
+Fix issue cleanly.
+`)
+	writeTestFile(t, dir, "triggers/github.yaml", `type: webhook
+provider: github
+enabled: false
+auth:
+  type: hmac-sha256
+  secretBinding: GITHUB_WEBHOOK_SECRET
+`)
+	failRep, err := Run(context.Background(), Options{
+		FactoryDir: dir,
+		Scope:      ScopeIngress,
+	})
+	if err != nil {
+		t.Fatalf("doctor.Run ingress fail case: %v", err)
+	}
+	if failRep.Summary.OK || failRep.Summary.Fail == 0 {
+		t.Fatalf("expected failing dispatch matrix when trigger disabled, got %+v", failRep.Findings)
+	}
+}

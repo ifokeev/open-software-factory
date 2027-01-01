@@ -125,6 +125,8 @@ export interface ManifestInventory {
   secretProvidersCount: number;
   secretProviderTypes: string[];
   projectSecretsCount: number;
+  artifactStoresCount?: number;
+  artifactStoreTypes?: string[];
   globalSkills: string[];
   allowedActorsCount: number;
 }
@@ -378,5 +380,6 @@ export interface Env {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   DASHBOARD_DEV_BYPASS_ACCESS?: string;
+  DRY_RUN_DISPATCH?: string;
   [key: string]: unknown;
 }

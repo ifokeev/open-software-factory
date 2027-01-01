@@ -29,6 +29,7 @@ const (
 	ScopeAll       Scope = "all"
 	ScopeSecrets   Scope = "secrets"
 	ScopeProviders Scope = "providers"
+	ScopeArtifacts Scope = "artifacts"
 	ScopeIngress   Scope = "ingress"
 	ScopeRuntimes  Scope = "runtimes"
 )
@@ -42,12 +43,14 @@ func ParseScope(raw string) (Scope, error) {
 		return ScopeSecrets, nil
 	case "providers", "vaults":
 		return ScopeProviders, nil
+	case "artifacts", "stores":
+		return ScopeArtifacts, nil
 	case "ingress":
 		return ScopeIngress, nil
 	case "runtimes":
 		return ScopeRuntimes, nil
 	default:
-		return "", fmt.Errorf("unknown doctor scope %q (expected all, secrets, providers, ingress, or runtimes)", raw)
+		return "", fmt.Errorf("unknown doctor scope %q (expected all, secrets, providers, artifacts, ingress, or runtimes)", raw)
 	}
 }
 
@@ -86,6 +89,7 @@ type Options struct {
 	Scope            Scope
 	ManifestPath     string
 	ProbeProviders   bool
+	LocalShim        bool
 	Now              func() time.Time
 	LookPath         func(string) (string, error)
 	LookupEnv        func(string) (string, bool)
@@ -127,7 +131,7 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		rep.Findings = append(rep.Findings, ScanSecrets(absDir)...)
 	}
 
-	needsTree := scope == ScopeAll || scope == ScopeProviders || scope == ScopeIngress || scope == ScopeRuntimes
+	needsTree := scope == ScopeAll || scope == ScopeProviders || scope == ScopeArtifacts || scope == ScopeIngress || scope == ScopeRuntimes
 	var tree *spec.FactoryTree
 	if needsTree {
 		loaded, valErr := spec.ValidateDir(absDir)
@@ -154,6 +158,11 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 
 	if tree != nil && (scope == ScopeAll || scope == ScopeProviders) {
 		rep.Findings = append(rep.Findings, CheckProviders(ctx, tree, opts)...)
+	}
+	if tree != nil && (scope == ScopeAll || scope == ScopeArtifacts) {
+		rep.Findings = append(rep.Findings, CheckArtifacts(ctx, tree, opts)...)
+	} else if opts.LocalShim && scope == ScopeArtifacts {
+		rep.Findings = append(rep.Findings, CheckArtifacts(ctx, nil, opts)...)
 	}
 	if tree != nil && (scope == ScopeAll || scope == ScopeIngress) {
 		rep.Findings = append(rep.Findings, CheckIngress(tree, opts.ManifestPath)...)

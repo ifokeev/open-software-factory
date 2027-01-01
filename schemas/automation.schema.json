@@ -233,6 +233,19 @@
           "type": "boolean",
           "description": "When true, stage read-only OSF_STATE_IN and persist validated OSF_STATE_OUT across runs."
         },
+        "artifacts": {
+          "$ref": "#/$defs/triggerName",
+          "description": "Optional artifact store filename stem under `artifacts/<id>.yaml` (implies `persistArtifacts: true`)."
+        },
+        "attachMode": {
+          "type": "string",
+          "default": "sync",
+          "enum": [
+            "sync",
+            "presigned-read"
+          ],
+          "description": "How prior artifacts are attached to `osf-agent`: local read-only sync or short-lived presigned GET URLs (`r2`, `s3`, `gcs`)."
+        },
         "branch": {
           "type": "string",
           "default": "osf-state",
@@ -255,8 +268,8 @@
           "type": "integer",
           "default": 1048576,
           "minimum": 1024,
-          "maximum": 5242880,
-          "description": "Maximum cumulative byte size of artifacts persisted per run."
+          "maximum": 104857600,
+          "description": "Maximum cumulative byte size of artifacts persisted per run (up to 5 MiB on orphan git-branch, 100 MiB on external artifacts store)."
         }
       }
     }

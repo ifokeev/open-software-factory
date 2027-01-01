@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ifokeev/open-software-factory/internal/artifacts"
 	"github.com/ifokeev/open-software-factory/internal/doctor"
 	"github.com/ifokeev/open-software-factory/internal/githubapp"
 	"github.com/ifokeev/open-software-factory/internal/harness"
@@ -819,5 +820,326 @@ CONFIDENTIAL_STATE_PROMPT
 	if strings.Contains(string(rawManifest), "custom-secret-state-branch-name") ||
 		strings.Contains(string(rawManifest), "CONFIDENTIAL_STATE_PROMPT") {
 		t.Fatalf("manifest leaked private state branch or prompt: %s", string(rawManifest))
+	}
+}
+
+func TestSecurity_ArtifactStoreZeroKnowledgeAndPolicy(t *testing.T) {
+	tmp := t.TempDir()
+	baseFactory := func(dir string) {
+		write := func(rel, body string) {
+			p := filepath.Join(dir, rel)
+			_ = os.MkdirAll(filepath.Dir(p), 0o755)
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatalf("write %s: %v", rel, err)
+			}
+		}
+		write("factory.yaml", `schemaVersion: "osfs/0.1"
+name: art-zk-audit
+github:
+  appId: "777"
+  appPrivateKeyRef: "op-vault://github/pem"
+  allowedActorIds: [2017148]
+  branchPrefix: "factory/"
+  draftPrOnly: true
+projects:
+  app:
+    repo: "org/app"
+    defaultRuntime: vm
+defaults:
+  harness: codex
+  timeout: 15m
+  maxConcurrentRuns: 1
+`)
+		write("secrets/op-vault.yaml", "type: 1password\nvault: \"PRIVATE_OP_VAULT\"\n")
+		write("runtimes/vm.yaml", `location: remote
+os: linux
+arch: x86_64
+slots: 1
+isolation: vm
+runnerLabels: ["self-hosted", "osf"]
+harnesses:
+  codex:
+    command: codex
+    authMode: subscription
+    sandboxMode: workspace-write
+projects: [app]
+`)
+		write("automations/sweep.md", `---
+project: app
+concurrency: queue
+triggers: [manual]
+state:
+  enabled: true
+  artifacts: r2-store
+  attachMode: presigned-read
+---
+Run sweep.
+`)
+	}
+
+	// 1. Zero-knowledge manifest audit across all 6 store types.
+	zkDir := filepath.Join(tmp, "zk-all-six")
+	baseFactory(zkDir)
+	writeZK := func(rel, body string) {
+		p := filepath.Join(zkDir, rel)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.WriteFile(p, []byte(body), 0o644)
+	}
+	localStorePath := filepath.Join(tmp, "SENSITIVE_LOCAL_DIR_PATH")
+	writeZK("artifacts/r2-store.yaml", `type: r2
+accountId: "SENSITIVE_R2_ACCOUNT_ID"
+bucket: "SENSITIVE_R2_BUCKET"
+prefix: "SENSITIVE_R2_PREFIX/"
+auth:
+  type: temp-credentials
+  apiTokenRef: "op-vault://cf/r2-mint-token"
+  parentAccessKeyIdRef: "op-vault://cf/r2-parent-key"
+`)
+	writeZK("artifacts/s3-store.yaml", `type: s3
+bucket: "SENSITIVE_S3_BUCKET"
+region: "eu-central-1"
+endpoint: "https://SENSITIVE_S3_ENDPOINT.example.com"
+prefix: "SENSITIVE_S3_PREFIX/"
+auth:
+  type: sts-assume-role
+  roleArn: "arn:aws:iam::123456789012:role/SENSITIVE_ROLE"
+  accessKeyIdRef: "op-vault://aws/access-key"
+  secretAccessKeyRef: "op-vault://aws/secret-key"
+`)
+	writeZK("artifacts/gcs-store.yaml", `type: gcs
+bucket: "SENSITIVE_GCS_BUCKET"
+prefix: "SENSITIVE_GCS_PREFIX/"
+auth:
+  type: downscoped-token
+  serviceAccountKeyRef: "op-vault://gcp/sa-json"
+`)
+	writeZK("artifacts/git-store.yaml", `type: git-repo
+repo: "private-org/SENSITIVE_STATE_REPO"
+branch: main
+prefix: "SENSITIVE_GIT_PREFIX/"
+auth:
+  type: github-app
+  appId: "999"
+  appPrivateKeyRef: "op-vault://gh/private-key"
+`)
+	writeZK("artifacts/cf-art-store.yaml", `type: cloudflare-artifacts
+accountId: "SENSITIVE_CF_ART_ACCOUNT"
+namespace: "SENSITIVE_CF_ART_NAMESPACE"
+prefix: "SENSITIVE_CF_ART_PREFIX"
+auth:
+  type: api-token
+  apiTokenRef: "op-vault://cf/artifacts-token"
+`)
+	writeZK("artifacts/local-store.yaml", `type: local
+path: "`+localStorePath+`"
+prefix: "SENSITIVE_LOCAL_PREFIX/"
+`)
+
+	tree, err := spec.ValidateDir(zkDir)
+	if err != nil {
+		t.Fatalf("ValidateDir zk-all-six: %v", err)
+	}
+	manifest, err := spec.CompileManifest(tree)
+	if err != nil {
+		t.Fatalf("CompileManifest zk-all-six: %v", err)
+	}
+	if manifest.Inventory == nil || manifest.Inventory.ArtifactStoresCount != 6 {
+		t.Fatalf("expected artifactStoresCount=6, got %+v", manifest.Inventory)
+	}
+	rawManifest, _ := json.Marshal(manifest)
+	rawStr := string(rawManifest)
+	for _, forbidden := range []string{
+		"SENSITIVE_R2_ACCOUNT_ID", "SENSITIVE_R2_BUCKET", "SENSITIVE_R2_PREFIX",
+		"SENSITIVE_S3_BUCKET", "SENSITIVE_S3_ENDPOINT", "SENSITIVE_S3_PREFIX", "SENSITIVE_ROLE", "123456789012",
+		"SENSITIVE_GCS_BUCKET", "SENSITIVE_GCS_PREFIX",
+		"SENSITIVE_STATE_REPO", "SENSITIVE_GIT_PREFIX",
+		"SENSITIVE_CF_ART_ACCOUNT", "SENSITIVE_CF_ART_NAMESPACE", "SENSITIVE_CF_ART_PREFIX",
+		"SENSITIVE_LOCAL_DIR_PATH", "SENSITIVE_LOCAL_PREFIX",
+		"op-vault://", "r2-mint-token", "sa-json", "artifacts-token",
+	} {
+		if strings.Contains(rawStr, forbidden) {
+			t.Fatalf("manifest leaked sensitive artifact store field %q:\n%s", forbidden, rawStr)
+		}
+	}
+
+	// 2. policy.VerifyArtifactStore denies unlisted, type-mismatched, target-tampered, and prefix-tampered stores.
+	pol, err := policy.CompileRunnerPolicy(tree, "vm", "org/control", "/var/lib/osf/work")
+	if err != nil {
+		t.Fatalf("CompileRunnerPolicy: %v", err)
+	}
+	r2Spec := tree.ArtifactStores["r2-store"]
+	if err := policy.VerifyArtifactStore(pol, "r2-store", r2Spec); err != nil {
+		t.Fatalf("expected allowed r2-store to verify: %v", err)
+	}
+	if err := policy.VerifyArtifactStore(pol, "s3-store", tree.ArtifactStores["s3-store"]); err == nil {
+		t.Fatal("expected unlisted s3-store to be denied")
+	}
+	tamperedType := r2Spec
+	tamperedType.Type = "s3"
+	if err := policy.VerifyArtifactStore(pol, "r2-store", tamperedType); err == nil {
+		t.Fatal("expected tampered store type to be denied")
+	}
+	tamperedBucket := r2Spec
+	tamperedBucket.Bucket = "evil-bucket"
+	if err := policy.VerifyArtifactStore(pol, "r2-store", tamperedBucket); err == nil {
+		t.Fatal("expected tampered bucket target to be denied")
+	}
+	tamperedPrefix := r2Spec
+	tamperedPrefix.Prefix = "other-prefix/"
+	if err := policy.VerifyArtifactStore(pol, "r2-store", tamperedPrefix); err == nil {
+		t.Fatal("expected tampered prefix to be denied")
+	}
+
+	// 3. spec.ValidateDir rejects plaintext secret, non-YAML file, traversal prefix, and presigned-read on local/git-repo.
+	badCases := []struct {
+		name  string
+		setup func(d string)
+	}{
+		{
+			name: "plaintext secret in artifact yaml",
+			setup: func(d string) {
+				_ = os.WriteFile(filepath.Join(d, "artifacts", "r2-store.yaml"), []byte(`type: r2
+accountId: "acc"
+bucket: "bkt"
+auth:
+  type: static
+  accessKeyIdRef: "AKIAPLAINTEXTKEY12345"
+  secretAccessKeyRef: "op-vault://cf/secret"
+`), 0o644)
+			},
+		},
+		{
+			name: "non-YAML file in artifacts dir",
+			setup: func(d string) {
+				_ = os.WriteFile(filepath.Join(d, "artifacts", "creds.json"), []byte(`{}`), 0o644)
+			},
+		},
+		{
+			name: "traversal prefix",
+			setup: func(d string) {
+				_ = os.WriteFile(filepath.Join(d, "artifacts", "r2-store.yaml"), []byte(`type: r2
+accountId: "acc"
+bucket: "bkt"
+prefix: "../escape/"
+auth:
+  type: temp-credentials
+  apiTokenRef: "op-vault://cf/token"
+  parentAccessKeyIdRef: "op-vault://cf/parent"
+`), 0o644)
+			},
+		},
+		{
+			name: "presigned-read on local store",
+			setup: func(d string) {
+				_ = os.WriteFile(filepath.Join(d, "artifacts", "local-bad.yaml"), []byte("type: local\npath: \""+filepath.Join(tmp, "loc-bad")+"\"\n"), 0o644)
+				_ = os.WriteFile(filepath.Join(d, "automations", "sweep.md"), []byte(`---
+project: app
+concurrency: queue
+triggers: [manual]
+state:
+  enabled: true
+  artifacts: local-bad
+  attachMode: presigned-read
+---
+Run sweep.
+`), 0o644)
+			},
+		},
+		{
+			name: "presigned-read on git-repo store",
+			setup: func(d string) {
+				_ = os.WriteFile(filepath.Join(d, "artifacts", "git-bad.yaml"), []byte("type: git-repo\nrepo: org/state-repo\n"), 0o644)
+				_ = os.WriteFile(filepath.Join(d, "automations", "sweep.md"), []byte(`---
+project: app
+concurrency: queue
+triggers: [manual]
+state:
+  enabled: true
+  artifacts: git-bad
+  attachMode: presigned-read
+---
+Run sweep.
+`), 0o644)
+			},
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := filepath.Join(tmp, strings.ReplaceAll(tc.name, " ", "-"))
+			baseFactory(d)
+			_ = os.MkdirAll(filepath.Join(d, "artifacts"), 0o755)
+			_ = os.WriteFile(filepath.Join(d, "artifacts", "r2-store.yaml"), []byte(`type: r2
+accountId: "acc"
+bucket: "bkt"
+auth:
+  type: temp-credentials
+  apiTokenRef: "op-vault://cf/token"
+  parentAccessKeyIdRef: "op-vault://cf/parent"
+`), 0o644)
+			tc.setup(d)
+			if _, err := spec.ValidateDir(d); err == nil {
+				t.Fatalf("expected spec.ValidateDir to reject case %q", tc.name)
+			}
+		})
+	}
+
+	// 4. LocalS3Shim + S3Store: minted keys hit OnSecret, downloadUrl is stripped, secret-leaking state refuses PUT.
+	shim := artifacts.StartLocalS3Shim("sec-bucket", "TMP_AK_SECRET_123", "TMP_SK_SECRET_456")
+	defer shim.Close()
+	capturedSecrets := map[string]string{}
+	s3Store := &artifacts.S3Store{
+		StoreID:        "sec-s3",
+		StoreType:      "s3",
+		Bucket:         shim.Bucket,
+		Region:         shim.Region,
+		Endpoint:       shim.Server.URL,
+		ForcePathStyle: true,
+		Prefix:         "sec/",
+		Creds: func(context.Context, string, bool) (*artifacts.AWSCredentials, error) {
+			return &artifacts.AWSCredentials{
+				AccessKeyID:     shim.AccessKeyID,
+				SecretAccessKey: shim.SecretAccessKey,
+				SessionToken:    "TMP_ST_SECRET_789",
+			}, nil
+		},
+		OnSecret: func(label, val string) {
+			capturedSecrets[label] = val
+		},
+	}
+
+	// DownloadURL must be stripped on ValidateAndMerge, and secret-leaking payloads refused before PUT.
+	merged, _, err := state.ValidateAndMerge(nil, []byte(`{"artifacts":[{"path":"out.txt","downloadUrl":"https://signed.example.com/temp?sig=1"}]}`), state.MergeOptions{
+		AutomationID: "sweep",
+		Project:      "app",
+	})
+	if err != nil {
+		t.Fatalf("ValidateAndMerge strip downloadUrl: %v", err)
+	}
+	if len(merged.Artifacts) != 1 || merged.Artifacts[0].DownloadURL != "" {
+		t.Fatalf("expected downloadUrl stripped, got %+v", merged.Artifacts)
+	}
+
+	if _, _, err := state.ValidateAndMerge(nil, []byte(`{"cursor":{"tok":"TMP_SK_SECRET_456"}}`), state.MergeOptions{
+		AutomationID: "sweep",
+		Project:      "app",
+		SecretsByKey: map[string]string{"TMP_SK": "TMP_SK_SECRET_456"},
+	}); err == nil {
+		t.Fatal("expected secret-leaking state to be refused before PUT")
+	}
+	if shim.ObjectCount() != 0 {
+		t.Fatalf("expected zero objects uploaded on refused secret state, got %d", shim.ObjectCount())
+	}
+
+	if _, err := s3Store.Save(context.Background(), merged, "", nil); err != nil {
+		t.Fatalf("s3Store.Save: %v", err)
+	}
+	foundSK := false
+	for _, v := range capturedSecrets {
+		if v == shim.SecretAccessKey {
+			foundSK = true
+		}
+	}
+	if !foundSK {
+		t.Fatalf("expected minted secret key to be registered via OnSecret, got %v", capturedSecrets)
 	}
 }

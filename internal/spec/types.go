@@ -16,9 +16,69 @@ type FactoryTree struct {
 	Factory              Factory
 	Triggers             map[string]TriggerDef
 	EncryptedSecretFiles []string
+	ArtifactStores       map[string]ArtifactStore
 	Runtimes             map[string]Runtime
 	Automations          map[string]Automation
 	Skills               map[string]Skill
+}
+
+// ArtifactStore defines one external cross-run artifact and state backend loaded from artifacts/<id>.yaml.
+type ArtifactStore struct {
+	ID             string        `yaml:"-" json:"-"`
+	BaseDir        string        `yaml:"-" json:"-"`
+	Description    string        `yaml:"description,omitempty" json:"description,omitempty"`
+	Type           string        `yaml:"type" json:"type"`
+	AccountID      string        `yaml:"accountId,omitempty" json:"accountId,omitempty"`
+	Bucket         string        `yaml:"bucket,omitempty" json:"bucket,omitempty"`
+	Region         string        `yaml:"region,omitempty" json:"region,omitempty"`
+	Endpoint       string        `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
+	ForcePathStyle bool          `yaml:"forcePathStyle,omitempty" json:"forcePathStyle,omitempty"`
+	Repo           string        `yaml:"repo,omitempty" json:"repo,omitempty"`
+	Namespace      string        `yaml:"namespace,omitempty" json:"namespace,omitempty"`
+	Branch         string        `yaml:"branch,omitempty" json:"branch,omitempty"`
+	Path           string        `yaml:"path,omitempty" json:"path,omitempty"`
+	Prefix         string        `yaml:"prefix,omitempty" json:"prefix,omitempty"`
+	Auth           *ArtifactAuth `yaml:"auth,omitempty" json:"auth,omitempty"`
+}
+
+// EffectivePrefix returns the normalized key/directory prefix ceiling (default "state/").
+func (s ArtifactStore) EffectivePrefix() string {
+	p := strings.TrimSpace(s.Prefix)
+	if p == "" {
+		return "state/"
+	}
+	return p
+}
+
+// EffectiveBranch returns the configured Git branch or "main".
+func (s ArtifactStore) EffectiveBranch() string {
+	if strings.TrimSpace(s.Branch) != "" {
+		return strings.TrimSpace(s.Branch)
+	}
+	return "main"
+}
+
+// ArtifactAuth configures secret-provider URI references and temporary key exchange for an ArtifactStore.
+type ArtifactAuth struct {
+	Type                 string `yaml:"type" json:"type"`
+	TTL                  string `yaml:"ttl,omitempty" json:"ttl,omitempty"`
+	RoleARN              string `yaml:"roleArn,omitempty" json:"roleArn,omitempty"`
+	APITokenRef          string `yaml:"apiTokenRef,omitempty" json:"apiTokenRef,omitempty"`
+	ParentAccessKeyIDRef string `yaml:"parentAccessKeyIdRef,omitempty" json:"parentAccessKeyIdRef,omitempty"`
+	AccessKeyIDRef       string `yaml:"accessKeyIdRef,omitempty" json:"accessKeyIdRef,omitempty"`
+	SecretAccessKeyRef   string `yaml:"secretAccessKeyRef,omitempty" json:"secretAccessKeyRef,omitempty"`
+	ServiceAccountKeyRef string `yaml:"serviceAccountKeyRef,omitempty" json:"serviceAccountKeyRef,omitempty"`
+	TargetServiceAccount string `yaml:"targetServiceAccount,omitempty" json:"targetServiceAccount,omitempty"`
+	TokenRef             string `yaml:"tokenRef,omitempty" json:"tokenRef,omitempty"`
+	AppID                string `yaml:"appId,omitempty" json:"appId,omitempty"`
+	AppPrivateKeyRef     string `yaml:"appPrivateKeyRef,omitempty" json:"appPrivateKeyRef,omitempty"`
+}
+
+// AllowedArtifactStore pins an external artifact store target and prefix ceiling inside runner-policy.yaml.
+type AllowedArtifactStore struct {
+	Type   string `yaml:"type" json:"type"`
+	Target string `yaml:"target" json:"target"`
+	Prefix string `yaml:"prefix,omitempty" json:"prefix,omitempty"`
 }
 
 // Factory represents factory.yaml.
@@ -218,10 +278,25 @@ type AutomationRetry struct {
 // AutomationStateConfig configures opt-in persistent cross-run state for cursors and artifact paths.
 type AutomationStateConfig struct {
 	Enabled          bool   `yaml:"enabled" json:"enabled"`
+	Artifacts        string `yaml:"artifacts,omitempty" json:"artifacts,omitempty"`
+	AttachMode       string `yaml:"attachMode,omitempty" json:"attachMode,omitempty"`
 	Branch           string `yaml:"branch,omitempty" json:"branch,omitempty"`
 	MaxBytes         int    `yaml:"maxBytes,omitempty" json:"maxBytes,omitempty"`
 	PersistArtifacts bool   `yaml:"persistArtifacts,omitempty" json:"persistArtifacts,omitempty"`
 	ArtifactMaxBytes int    `yaml:"artifactMaxBytes,omitempty" json:"artifactMaxBytes,omitempty"`
+}
+
+// EffectiveAttachMode returns "sync" or "presigned-read".
+func (s AutomationStateConfig) EffectiveAttachMode() string {
+	if strings.TrimSpace(s.AttachMode) != "" {
+		return strings.TrimSpace(s.AttachMode)
+	}
+	return "sync"
+}
+
+// EffectivePersistArtifacts returns true when persistArtifacts is set or an external artifacts store is attached.
+func (s AutomationStateConfig) EffectivePersistArtifacts() bool {
+	return s.PersistArtifacts || strings.TrimSpace(s.Artifacts) != ""
 }
 
 // EffectiveBranch returns the configured orphan branch or the default "osf-state".
@@ -360,16 +435,17 @@ type SkillFrontmatter struct {
 
 // RunnerPolicy represents host-immutable /etc/osf/runner-policy.yaml.
 type RunnerPolicy struct {
-	SchemaVersion    string            `yaml:"schemaVersion" json:"schemaVersion"`
-	RuntimeName      string            `yaml:"runtimeName" json:"runtimeName"`
-	ControlRepo      string            `yaml:"controlRepo,omitempty" json:"controlRepo,omitempty"`
-	AllowedRepos     []string          `yaml:"allowedRepos" json:"allowedRepos"`
-	AllowedActorIds  []int64           `yaml:"allowedActorIds" json:"allowedActorIds"`
-	AllowedHarnesses map[string]string `yaml:"allowedHarnesses" json:"allowedHarnesses"`
-	WorkdirRoot      string            `yaml:"workdirRoot" json:"workdirRoot"`
-	BranchPrefix     string            `yaml:"branchPrefix" json:"branchPrefix"`
-	DraftPROnly      bool              `yaml:"draftPrOnly" json:"draftPrOnly"`
-	SpecSHA256       string            `yaml:"specSha256,omitempty" json:"specSha256,omitempty"`
+	SchemaVersion         string                          `yaml:"schemaVersion" json:"schemaVersion"`
+	RuntimeName           string                          `yaml:"runtimeName" json:"runtimeName"`
+	ControlRepo           string                          `yaml:"controlRepo,omitempty" json:"controlRepo,omitempty"`
+	AllowedRepos          []string                        `yaml:"allowedRepos" json:"allowedRepos"`
+	AllowedActorIds       []int64                         `yaml:"allowedActorIds" json:"allowedActorIds"`
+	AllowedHarnesses      map[string]string               `yaml:"allowedHarnesses" json:"allowedHarnesses"`
+	WorkdirRoot           string                          `yaml:"workdirRoot" json:"workdirRoot"`
+	BranchPrefix          string                          `yaml:"branchPrefix" json:"branchPrefix"`
+	DraftPROnly           bool                            `yaml:"draftPrOnly" json:"draftPrOnly"`
+	SpecSHA256            string                          `yaml:"specSha256,omitempty" json:"specSha256,omitempty"`
+	AllowedArtifactStores map[string]AllowedArtifactStore `yaml:"allowedArtifactStores,omitempty" json:"allowedArtifactStores,omitempty"`
 }
 
 // Manifest is the compiled deterministic routing and cron schedule table for Cloudflare.
@@ -436,6 +512,8 @@ type ManifestInventory struct {
 	ProjectSecretsCount  int      `json:"projectSecretsCount"`
 	GlobalSkills         []string `json:"globalSkills"`
 	AllowedActorsCount   int      `json:"allowedActorsCount"`
+	ArtifactStoresCount  int      `json:"artifactStoresCount,omitempty"`
+	ArtifactStoreTypes   []string `json:"artifactStoreTypes,omitempty"`
 }
 
 // ManifestWebhook compiles non-secret Cloudflare ingress verification metadata.

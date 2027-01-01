@@ -67,6 +67,23 @@ func (r *Registry) Register(p SecretProvider) {
 	r.providers[p.Type()] = p
 }
 
+// ResolveURI resolves a single `<provider-id>://<path>` URI strictly within its declared provider ceiling.
+func (r *Registry) ResolveURI(ctx context.Context, factory spec.Factory, uri string) (string, error) {
+	providerID, secretPath, err := spec.ParseSecretURI(uri)
+	if err != nil {
+		return "", err
+	}
+	cfg, ok := factory.SecretProviders[providerID]
+	if !ok {
+		return "", fmt.Errorf("undeclared secretProvider %q", providerID)
+	}
+	driver, ok := r.providers[cfg.Type]
+	if !ok {
+		return "", fmt.Errorf("unsupported secretProvider type %q", cfg.Type)
+	}
+	return driver.Resolve(ctx, cfg, secretPath)
+}
+
 // ResolvedSecrets holds injected environment variables, raw secret values for redaction,
 // and an explicit cleanup callback for ephemeral `inject: file` tmp files.
 type ResolvedSecrets struct {
