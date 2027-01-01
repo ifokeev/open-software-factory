@@ -31,18 +31,36 @@ import type {
   Manifest,
   ManifestAutomation,
   ManifestInventory,
+  ManifestRetry,
   ManifestTriggerDef,
   ManifestWebhook,
+  OperationalState,
   OverviewResponse,
+  ReceiptOutcome,
+  ReceiptSummaryInput,
   TriggerOverviewItem,
 } from "./types.js";
 
 export { IngressGuardDO };
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024; // 1 MiB
+const MAX_CALLBACK_BYTES = 16 * 1024; // 16 KiB
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const DEFAULT_MAX_PER_HOUR = 60;
 const WEBHOOK_PATH_RE = /^\/webhooks\/([a-zA-Z0-9][a-zA-Z0-9_-]*)$/;
+const RECEIPT_CALLBACK_PATH = "/callbacks/receipt";
+const WORK_ITEM_RESET_PATH = "/api/work-items/reset";
+const VALID_RECEIPT_OUTCOMES = new Set<ReceiptOutcome>([
+  "success",
+  "failure",
+  "check_failed",
+  "review_rejected",
+]);
+const EMPTY_OPERATIONAL_STATE: OperationalState = {
+  workItems: [],
+  recentReceipts: [],
+  openCircuits: 0,
+};
 const EMPTY_STATS: IngressStats = {
   totalDispatched: 0,
   totalDuplicates: 0,
@@ -52,6 +70,102 @@ const EMPTY_STATS: IngressStats = {
   totalCronDispatched: 0,
   recentEvents: [],
 };
+
+export function computeWorkItemKey(
+  automationId: string,
+  repo: string,
+  triggerType: "webhook" | "cron" | "manual",
+  webhookSource: string,
+  externalId: string,
+  itemNumber: number,
+): string {
+  if (itemNumber > 0) {
+    return `${automationId}:${repo}#${itemNumber}`;
+  }
+  const cleanExt = externalId.trim();
+  if (cleanExt !== "") {
+    return `${automationId}:${repo}:${cleanExt}`;
+  }
+  if (triggerType === "cron") {
+    return `${automationId}:${repo}:cron`;
+  }
+  const cleanSrc = webhookSource.trim();
+  if (cleanSrc !== "") {
+    return `${automationId}:${repo}:webhook:${cleanSrc}`;
+  }
+  return `${automationId}:${repo}:manual`;
+}
+
+function findAutomationRetryPolicy(manifest: Manifest, automationId: string, fallback?: ManifestRetry): ManifestRetry | undefined {
+  const auto = manifest.automations?.find((a) => a.id === automationId);
+  return auto?.retry ?? fallback;
+}
+
+function parseReceiptCallbackPayload(raw: unknown): { ok: true; value: ReceiptSummaryInput } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "Payload must be a JSON object" };
+  }
+  const obj = raw as Record<string, unknown>;
+  const reqStr = (key: string, maxLen = 128): string | null => {
+    const v = obj[key];
+    if (typeof v !== "string") return null;
+    const trimmed = v.trim();
+    if (!trimmed || trimmed.length > maxLen) return null;
+    return trimmed;
+  };
+  const optStr = (key: string, maxLen = 128): string => {
+    const v = obj[key];
+    if (typeof v !== "string") return "";
+    return v.trim().slice(0, maxLen);
+  };
+  const nonNegInt = (key: string): number | null => {
+    const v = obj[key];
+    if (v === undefined || v === null) return 0;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return null;
+    return Math.trunc(v);
+  };
+
+  const automationId = reqStr("automationId", 128);
+  const repo = reqStr("repo", 200);
+  const itemKey = reqStr("itemKey", 256);
+  const harness = reqStr("harness", 64);
+  const outcomeRaw = reqStr("outcome", 32);
+  if (!automationId || !repo || !itemKey || !harness || !outcomeRaw) {
+    return { ok: false, error: "automationId, repo, itemKey, harness, and outcome are required" };
+  }
+  if (!VALID_RECEIPT_OUTCOMES.has(outcomeRaw as ReceiptOutcome)) {
+    return { ok: false, error: "Invalid receipt outcome" };
+  }
+  const checksPassed = nonNegInt("checksPassed");
+  const checksFailed = nonNegInt("checksFailed");
+  const durationMs = nonNegInt("durationMs");
+  const prNumber = nonNegInt("prNumber");
+  if (checksPassed === null || checksFailed === null || durationMs === null || prNumber === null) {
+    return { ok: false, error: "Numeric fields must be non-negative integers" };
+  }
+  const receiptSha256 = optStr("receiptSha256", 64).toLowerCase();
+  if (receiptSha256 && !/^[a-f0-9]{64}$/.test(receiptSha256)) {
+    return { ok: false, error: "receiptSha256 must be a 64-char hex digest" };
+  }
+  const reviewVerdict = optStr("reviewVerdict", 32);
+
+  return {
+    ok: true,
+    value: {
+      automationId,
+      repo,
+      itemKey,
+      harness,
+      outcome: outcomeRaw as ReceiptOutcome,
+      checksPassed,
+      checksFailed,
+      reviewVerdict,
+      durationMs,
+      prNumber,
+      receiptSha256,
+    },
+  };
+}
 
 export interface WorkerDeps {
   manifest?: Manifest;
@@ -295,10 +409,14 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
         const { runs: recentRuns, githubError } = runsOutcome;
 
         let ingress: IngressStats = EMPTY_STATS;
+        let operational: OperationalState = EMPTY_OPERATIONAL_STATE;
         try {
           const statsGuard = env.INGRESS_GUARD.getByName("stats:global");
           if (typeof statsGuard.getStats === "function") {
             ingress = await statsGuard.getStats(50);
+          }
+          if (typeof statsGuard.getOperationalState === "function") {
+            operational = await statsGuard.getOperationalState(50);
           }
         } catch {
           // Return empty ingress stats if DO read fails.
@@ -413,6 +531,7 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
             projectSecretsTotal: inventory.projectSecretsCount,
             globalSkillsTotal: inventory.globalSkills.length,
             allowedActorsTotal: inventory.allowedActorsCount,
+            openCircuits: operational.openCircuits,
           },
           runtimes,
           runnerStatusSource: runnerResult.status === "ok" ? "github" : runnerResult.status,
@@ -424,10 +543,111 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
           scheduledNext24h,
           recentRuns,
           ingress,
+          operational,
           ...(githubError ? { githubError } : {}),
         };
 
         return jsonResponse(overview, 200, { "Cache-Control": "no-store" });
+      }
+
+      if (request.method === "POST" && url.pathname === WORK_ITEM_RESET_PATH) {
+        if (env.DASHBOARD_ENABLED !== "true" || !isDashboardHostAllowed(url.hostname.toLowerCase(), env)) {
+          return jsonResponse({ error: "Not found" }, 404);
+        }
+        const auth = await verifyCloudflareAccessJWT(request, env, { fetchImpl, now: nowFn });
+        if (!auth.ok) {
+          return jsonResponse({ error: auth.error }, auth.status, { "Cache-Control": "no-store" });
+        }
+        let bodyBytes: Uint8Array;
+        try {
+          bodyBytes = await readBoundedBody(request, MAX_CALLBACK_BYTES);
+        } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            return jsonResponse({ error: "Payload too large" }, 413);
+          }
+          return jsonResponse({ error: "Failed to read request body" }, 400);
+        }
+        let parsed: { itemKey?: unknown };
+        try {
+          parsed = JSON.parse(new TextDecoder().decode(bodyBytes)) as { itemKey?: unknown };
+        } catch {
+          return jsonResponse({ error: "Invalid JSON payload" }, 400);
+        }
+        const itemKey = typeof parsed.itemKey === "string" ? parsed.itemKey.trim() : "";
+        if (!itemKey || itemKey.length > 256) {
+          return jsonResponse({ error: "itemKey is required" }, 400);
+        }
+        const nowMs = nowFn();
+        const statsGuard = env.INGRESS_GUARD.getByName("stats:global");
+        const existed =
+          typeof statsGuard.resetWorkItem === "function"
+            ? await statsGuard.resetWorkItem(itemKey, nowMs)
+            : false;
+        if (existed) {
+          await recordGlobalEvent(
+            env,
+            nowMs,
+            "circuit_reset",
+            itemKey.split(":")[0] || "-",
+            "-",
+            `operator ${auth.identity.email} reset ${itemKey}`,
+            "dashboard",
+            "",
+          );
+        }
+        return jsonResponse({ status: "reset", itemKey, existed }, 200, { "Cache-Control": "no-store" });
+      }
+
+      if (request.method === "POST" && url.pathname === RECEIPT_CALLBACK_PATH) {
+        if (!isWebhookHostAllowed(url.hostname.toLowerCase(), env)) {
+          return jsonResponse({ error: "Not found" }, 404);
+        }
+        const cbSecret = typeof env.RECEIPT_CALLBACK_SECRET === "string" ? env.RECEIPT_CALLBACK_SECRET.trim() : "";
+        if (!cbSecret) {
+          return jsonResponse({ error: "Receipt callback secret is not configured" }, 503);
+        }
+        let bodyBytes: Uint8Array;
+        try {
+          bodyBytes = await readBoundedBody(request, MAX_CALLBACK_BYTES);
+        } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            return jsonResponse({ error: "Payload too large" }, 413);
+          }
+          return jsonResponse({ error: "Failed to read request body" }, 400);
+        }
+        const sigHeader = request.headers.get("X-OSF-Signature-256");
+        const sigOK = await verifyHmacSha256(cbSecret, bodyBytes, sigHeader, "sha256=");
+        if (!sigOK) {
+          return jsonResponse({ error: "Invalid callback signature" }, 401);
+        }
+        let rawJson: unknown;
+        try {
+          rawJson = JSON.parse(new TextDecoder().decode(bodyBytes));
+        } catch {
+          return jsonResponse({ error: "Invalid JSON payload" }, 400);
+        }
+        const parsed = parseReceiptCallbackPayload(rawJson);
+        if (!parsed.ok) {
+          return jsonResponse({ error: parsed.error }, 400);
+        }
+        const nowMs = nowFn();
+        const policy = findAutomationRetryPolicy(manifest, parsed.value.automationId);
+        const statsGuard = env.INGRESS_GUARD.getByName("stats:global");
+        const workItem =
+          typeof statsGuard.recordReceiptSummary === "function"
+            ? await statsGuard.recordReceiptSummary(parsed.value, nowMs, policy)
+            : null;
+        await recordGlobalEvent(
+          env,
+          nowMs,
+          "receipt_recorded",
+          parsed.value.automationId,
+          parsed.value.repo,
+          `${parsed.value.outcome} · checks ${parsed.value.checksPassed}/${parsed.value.checksPassed + parsed.value.checksFailed}`,
+          "callback",
+          parsed.value.receiptSha256.slice(0, 14),
+        );
+        return jsonResponse({ status: "recorded", workItem }, 200);
       }
 
       const webhookMatch = WEBHOOK_PATH_RE.exec(url.pathname);
@@ -576,7 +796,42 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
 
         const maxPerHour = wh.rateLimitPerHour ?? envMaxPerHour;
         const dispatched: string[] = [];
+        const statsGuard = env.INGRESS_GUARD.getByName("stats:global");
         for (const route of routes) {
+          const retryPolicy = findAutomationRetryPolicy(manifest, route.automationId, route.retry);
+          const itemKey = computeWorkItemKey(
+            route.automationId,
+            route.repo,
+            "webhook",
+            source,
+            "",
+            normalized.itemNumber,
+          );
+          if (retryPolicy && typeof statsGuard.checkWorkItemGuard === "function") {
+            const wiDecision = await statsGuard.checkWorkItemGuard(itemKey, nowMs, retryPolicy);
+            if (!wiDecision.allowed) {
+              await recordGlobalEvent(
+                env,
+                nowMs,
+                "webhook_blocked_guard",
+                route.automationId,
+                route.repo,
+                `${wiDecision.reason ?? "blocked"} (${itemKey})`,
+                source,
+                deliveryId,
+              );
+              if (wiDecision.reason === "cooldown" && wiDecision.cooldownUntil) {
+                const retryAfterSec = Math.max(1, Math.ceil((wiDecision.cooldownUntil - nowMs) / 1000));
+                return jsonResponse(
+                  { status: "cooldown", reason: wiDecision.reason, itemKey, retryAfterSec },
+                  429,
+                  { "Retry-After": String(retryAfterSec) },
+                );
+              }
+              return jsonResponse({ status: "blocked", reason: wiDecision.reason, itemKey }, 200);
+            }
+          }
+
           const guard = env.INGRESS_GUARD.getByName(`project:${route.project}`);
           const guardKey = `${source}:${deliveryId}:${route.automationId}`;
           const decision = await guard.checkAndRecordWebhook(guardKey, nowMs, maxPerHour, ONE_HOUR_MS);
@@ -630,6 +885,9 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
             },
             fetchImpl,
           );
+          if (typeof statsGuard.recordWorkItemAttempt === "function") {
+            await statsGuard.recordWorkItemAttempt(itemKey, route.automationId, route.repo, nowMs);
+          }
           await recordGlobalEvent(
             env,
             nowMs,
@@ -721,8 +979,36 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
       const defaultActorId = String(manifest.allowedActorIds[0] ?? 0);
       const maxPerHour = wh.rateLimitPerHour ?? envMaxPerHour;
       const dispatched: string[] = [];
+      const statsGuard = env.INGRESS_GUARD.getByName("stats:global");
 
       for (const route of routes) {
+        const retryPolicy = findAutomationRetryPolicy(manifest, route.automationId, route.retry);
+        const itemKey = computeWorkItemKey(route.automationId, route.repo, "webhook", source, externalId, 0);
+        if (retryPolicy && typeof statsGuard.checkWorkItemGuard === "function") {
+          const wiDecision = await statsGuard.checkWorkItemGuard(itemKey, nowMs, retryPolicy);
+          if (!wiDecision.allowed) {
+            await recordGlobalEvent(
+              env,
+              nowMs,
+              "webhook_blocked_guard",
+              route.automationId,
+              route.repo,
+              `${wiDecision.reason ?? "blocked"} (${itemKey})`,
+              source,
+              deliveryId,
+            );
+            if (wiDecision.reason === "cooldown" && wiDecision.cooldownUntil) {
+              const retryAfterSec = Math.max(1, Math.ceil((wiDecision.cooldownUntil - nowMs) / 1000));
+              return jsonResponse(
+                { status: "cooldown", reason: wiDecision.reason, itemKey, retryAfterSec },
+                429,
+                { "Retry-After": String(retryAfterSec) },
+              );
+            }
+            return jsonResponse({ status: "blocked", reason: wiDecision.reason, itemKey }, 200);
+          }
+        }
+
         const guard = env.INGRESS_GUARD.getByName(`project:${route.project}`);
         const guardKey = `${source}:${deliveryId}:${route.automationId}`;
         const decision = await guard.checkAndRecordWebhook(guardKey, nowMs, maxPerHour, ONE_HOUR_MS);
@@ -770,6 +1056,9 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
           },
           fetchImpl,
         );
+        if (typeof statsGuard.recordWorkItemAttempt === "function") {
+          await statsGuard.recordWorkItemAttempt(itemKey, route.automationId, route.repo, nowMs);
+        }
 
         const detailParts = [eventName || "webhook"];
         if (externalId) detailParts.push(externalId);
@@ -803,10 +1092,29 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
       const minuteKey = utcMinuteKey(fireDate);
       const nowMs = fireDate.getTime();
       const defaultActorId = String(manifest.allowedActorIds[0] ?? 0);
+      const statsGuard = env.INGRESS_GUARD.getByName("stats:global");
 
       for (const job of manifest.cronJobs) {
         if (!matchesCronUTC(job.cron, fireDate)) {
           continue;
+        }
+        const retryPolicy = findAutomationRetryPolicy(manifest, job.automationId, job.retry);
+        const itemKey = computeWorkItemKey(job.automationId, job.repo, "cron", job.triggerName ?? "", "", 0);
+        if (retryPolicy && typeof statsGuard.checkWorkItemGuard === "function") {
+          const wiDecision = await statsGuard.checkWorkItemGuard(itemKey, nowMs, retryPolicy);
+          if (!wiDecision.allowed) {
+            await recordGlobalEvent(
+              env,
+              nowMs,
+              "cron_blocked_guard",
+              job.automationId,
+              job.repo,
+              `${wiDecision.reason ?? "blocked"} (${itemKey})`,
+              "cron",
+              `cron:${job.automationId}:${minuteKey}`,
+            );
+            continue;
+          }
         }
         const guard = env.INGRESS_GUARD.getByName(`cron:${job.automationId}`);
         const decision = await guard.checkAndRecordCronTick(minuteKey, nowMs);
@@ -831,6 +1139,9 @@ export function createWorker(deps: WorkerDeps = {}): ExportedHandler<Env> {
           },
           fetchImpl,
         );
+        if (typeof statsGuard.recordWorkItemAttempt === "function") {
+          await statsGuard.recordWorkItemAttempt(itemKey, job.automationId, job.repo, nowMs);
+        }
         await recordGlobalEvent(
           env,
           nowMs,

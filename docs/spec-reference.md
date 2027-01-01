@@ -142,6 +142,8 @@ Consists of YAML frontmatter delimited by `---` followed by the Markdown task pr
 | `triggers` | array | Yes | Non-empty list of trigger names (`triggers/<name>.yaml` or `manual`) or `{name, event?, label?}` filter objects. |
 | `checks` | array | No | Optional deterministic post-agent shell checks run as unprivileged `osf-agent` before pushing. |
 | `review` | object | No | Optional read-only cross-harness review pass executed before opening or failing the Draft PR. |
+| `retry` | object | No | Optional Cloudflare Ingress work-item retry, exponential cooldown, and circuit-breaker policy. |
+| `state` | object | No | Optional cross-run persistent cursor and artifact file state stored on an isolated branch outside `main`. |
 <!-- END:SCHEMA_TABLE -->
 
 Supported `triggers` entries in `automations/<id>.md`:
@@ -165,9 +167,15 @@ Supported `triggers` entries in `automations/<id>.md`:
   - `event` and `label` are forbidden on `cron` and `manual` triggers.
   - `label` is forbidden on `provider: generic` webhook triggers.
 
-Optional post-agent `checks` and cross-harness `review` in `automations/<id>.md`:
+Optional post-agent `checks`, cross-harness `review`, Cloudflare `retry` guardrails, and persistent `state` in `automations/<id>.md`:
 
-```yaml
+<!-- osf-schema: automation -->
+```markdown
+---
+project: my-app
+concurrency: queue
+triggers:
+  - manual
 checks:
   - "go test -race ./..."
   - name: vet
@@ -178,7 +186,21 @@ review:
   harness: claude-code           # Must exist under the target runtime's `harnesses`
   timeout: 5m
   failOnRequestChanges: true
+retry:
+  maxAttempts: 5
+  cooldown: 5m
+  circuitBreakerThreshold: 3
+state:
+  enabled: true
+  branch: osf-state
+  maxBytes: 65536
+  persistArtifacts: true
+  artifactMaxBytes: 1048576
+---
+Inspect the cursor in `$OSF_STATE_IN`, perform incremental work, and write updated cursor/artifact references to `$OSF_STATE_OUT`.
 ```
+
+When `state.enabled: true` is set, the VM broker (`osf-run`) exposes read-only `$OSF_STATE_IN` (`osf-state/0.1` JSON containing `cursor`, `artifacts`, and `data`), writable `$OSF_STATE_OUT`, read-only prior artifacts in `$OSF_ARTIFACTS_IN_DIR`, and writable `$OSF_ARTIFACTS_OUT_DIR` (when `persistArtifacts: true`). The broker validates JSON size, path containment, and scans for secret leaks before committing to `--state-dir` or the isolated orphan branch (never `main` or `master`).
 
 ## `skills/<slug>/SKILL.md`
 

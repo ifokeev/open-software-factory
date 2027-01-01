@@ -86,7 +86,7 @@ _osf_completions() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
   cmd="${COMP_WORDS[1]}"
 
-  local top_cmds="init upgrade validate compile doctor resolve-dispatch status harnesses runtime dashboard mcp update completions version help"
+  local top_cmds="init upgrade validate compile doctor resolve-dispatch status harnesses runtime state dashboard mcp update completions version help"
   if [[ ${COMP_CWORD} -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "${top_cmds}" -- "${cur}") )
     return 0
@@ -109,6 +109,15 @@ _osf_completions() {
         local rts
         rts="$(osf __complete runtimes . 2>/dev/null)"
         COMPREPLY=( $(compgen -W "${rts}" -- "${cur}") )
+      fi
+      ;;
+    state)
+      if [[ ${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=( $(compgen -W "list show reset" -- "${cur}") )
+      elif [[ ${COMP_CWORD} -eq 3 ]]; then
+        local autos
+        autos="$(osf __complete automations . 2>/dev/null)"
+        COMPREPLY=( $(compgen -W "${autos}" -- "${cur}") )
       fi
       ;;
     init|upgrade)
@@ -153,6 +162,7 @@ _osf() {
     'status:Inspect automations, UTC schedule, runs, and runtime health'
     'harnesses:List built-in coding CLI harness adapters'
     'runtime:Bootstrap, check status of, or revoke an isolated VM runtime'
+    'state:Inspect or reset persistent cross-run automation state'
     'dashboard:Serve a local read-only Web UI for the factory repo'
     'mcp:Start a read-only stdio MCP server for coding agents'
     'update:Self-update osf from verified GitHub Release checksums'
@@ -181,6 +191,17 @@ _osf() {
         _describe 'runtime' rts
       fi
       ;;
+    state)
+      if (( CURRENT == 3 )); then
+        local -a subs
+        subs=('list' 'show' 'reset')
+        _describe 'subcommand' subs
+      else
+        local -a autos
+        autos=(${(f)"$(osf __complete automations . 2>/dev/null)"})
+        _describe 'automation' autos
+      fi
+      ;;
     completions)
       local -a shells
       shells=('bash' 'zsh' 'fish')
@@ -193,9 +214,10 @@ _osf "$@"
 
 const fishScript = `# fish completion for osf
 complete -c osf -f
-set -l osf_cmds init upgrade validate compile doctor resolve-dispatch status harnesses runtime dashboard mcp update completions version help
+set -l osf_cmds init upgrade validate compile doctor resolve-dispatch status harnesses runtime state dashboard mcp update completions version help
 complete -c osf -n "not __fish_seen_subcommand_from $osf_cmds" -a "$osf_cmds"
 complete -c osf -n "__fish_seen_subcommand_from doctor" -a "(osf __complete doctor-scopes . 2>/dev/null)"
 complete -c osf -n "__fish_seen_subcommand_from runtime" -a "bootstrap status revoke (osf __complete runtimes . 2>/dev/null)"
+complete -c osf -n "__fish_seen_subcommand_from state" -a "list show reset (osf __complete automations . 2>/dev/null)"
 complete -c osf -n "__fish_seen_subcommand_from completions" -a "bash zsh fish"
 `

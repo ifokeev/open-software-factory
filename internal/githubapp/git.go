@@ -98,6 +98,68 @@ func (g *GitBroker) CloneAndBranch(ctx context.Context, repoURL, token, destDir,
 	return baseSHA, nil
 }
 
+// CloneOrResumeBranch clones repoURL and resumes branchName from origin when present (fast-forward state
+// across retries or review follow-ups), or creates a new branch from baseBranch when absent.
+// Protected branches (`main`, `master`, `HEAD`) and branches outside branchPrefix are always rejected.
+func (g *GitBroker) CloneOrResumeBranch(
+	ctx context.Context,
+	repoURL, token, destDir, branchName, baseBranch, branchPrefix string,
+) (baseSHA, startSHA string, resumed bool, err error) {
+	if branchName == "" || branchName == "main" || branchName == "master" || branchName == "HEAD" {
+		return "", "", false, fmt.Errorf("security policy denied: refusing protected or empty branch %q", branchName)
+	}
+	if branchPrefix != "" && !strings.HasPrefix(branchName, branchPrefix) {
+		return "", "", false, fmt.Errorf("security policy denied: branch %q does not have required prefix %q", branchName, branchPrefix)
+	}
+
+	cloneArgs := []string{"clone", "--no-tags"}
+	if baseBranch != "" {
+		cloneArgs = append(cloneArgs, "--branch", baseBranch)
+	}
+	cloneArgs = append(cloneArgs, repoURL, destDir)
+
+	if _, err := g.runGit(ctx, token, cloneArgs...); err != nil {
+		return "", "", false, err
+	}
+	if _, err := g.runGit(ctx, "", "-C", destDir, "config", "user.name", "open-software-factory[bot]"); err != nil {
+		return "", "", false, err
+	}
+	if _, err := g.runGit(ctx, "", "-C", destDir, "config", "user.email", "open-software-factory[bot]@users.noreply.github.com"); err != nil {
+		return "", "", false, err
+	}
+
+	baseOut, err := g.runGit(ctx, "", "-C", destDir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", "", false, err
+	}
+	baseSHA = strings.TrimSpace(baseOut)
+
+	remoteRef := "refs/heads/" + branchName
+	lsOut, err := g.runGit(ctx, token, "-C", destDir, "ls-remote", "--heads", "origin", remoteRef)
+	if err != nil {
+		return "", "", false, err
+	}
+	if strings.TrimSpace(lsOut) != "" {
+		fetchSpec := remoteRef + ":refs/remotes/origin/" + branchName
+		if _, err := g.runGit(ctx, token, "-C", destDir, "fetch", "--no-tags", "origin", fetchSpec); err != nil {
+			return "", "", false, err
+		}
+		if _, err := g.runGit(ctx, "", "-C", destDir, "checkout", "-b", branchName, "refs/remotes/origin/"+branchName); err != nil {
+			return "", "", false, err
+		}
+		headOut, err := g.runGit(ctx, "", "-C", destDir, "rev-parse", "HEAD")
+		if err != nil {
+			return "", "", false, err
+		}
+		return baseSHA, strings.TrimSpace(headOut), true, nil
+	}
+
+	if _, err := g.runGit(ctx, "", "-C", destDir, "checkout", "-b", branchName); err != nil {
+		return "", "", false, err
+	}
+	return baseSHA, baseSHA, false, nil
+}
+
 // ValidateAndPushBranch commits any remaining agent changes, enforces branchPrefix and workflow-file
 // protection (rejecting any `.github/workflows/` modifications), and pushes without `--force`.
 func (g *GitBroker) ValidateAndPushBranch(

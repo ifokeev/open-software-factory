@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 )
 
 // ComputeTreeSHA256 hashes factory.yaml, secrets/*.yaml, triggers/*.yaml, runtimes/*.yaml,
@@ -207,6 +208,8 @@ func CompileManifest(tree *FactoryTree) (*Manifest, error) {
 			timeoutStr = tree.Factory.Defaults.Timeout
 		}
 
+		retryPolicy := compileManifestRetry(auto.Retry)
+
 		manifest.Automations = append(manifest.Automations, ManifestAutomation{
 			ID:                  autoID,
 			Enabled:             auto.IsEnabled(),
@@ -218,6 +221,8 @@ func CompileManifest(tree *FactoryTree) (*Manifest, error) {
 			Timeout:             timeoutStr,
 			ApprovalEnvironment: auto.ApprovalEnvironment,
 			TrustCloudflareHMAC: auto.TrustCloudflareHMAC,
+			Retry:               retryPolicy,
+			StateEnabled:        auto.State != nil && auto.State.Enabled,
 			Triggers:            append([]Trigger(nil), auto.Triggers...),
 		})
 
@@ -244,6 +249,7 @@ func CompileManifest(tree *FactoryTree) (*Manifest, error) {
 					Label:        trig.Label,
 					Runtime:      rtName,
 					Concurrency:  auto.Concurrency,
+					Retry:        retryPolicy,
 				})
 			case "cron":
 				manifest.CronJobs = append(manifest.CronJobs, ManifestCron{
@@ -254,6 +260,7 @@ func CompileManifest(tree *FactoryTree) (*Manifest, error) {
 					TriggerName:  trig.Name,
 					Runtime:      rtName,
 					Concurrency:  auto.Concurrency,
+					Retry:        retryPolicy,
 				})
 			}
 		}
@@ -267,4 +274,24 @@ func CompileManifest(tree *FactoryTree) (*Manifest, error) {
 		return nil, fmt.Errorf("compiled manifest failed schema validation: %w", err)
 	}
 	return manifest, nil
+}
+
+func compileManifestRetry(r *AutomationRetry) *ManifestRetry {
+	if r == nil {
+		return nil
+	}
+	var cooldownMs int64
+	if r.Cooldown != "" {
+		if d, err := time.ParseDuration(r.Cooldown); err == nil && d > 0 {
+			cooldownMs = d.Milliseconds()
+		}
+	}
+	if r.MaxAttempts == 0 && cooldownMs == 0 && r.CircuitBreakerThreshold == 0 {
+		return nil
+	}
+	return &ManifestRetry{
+		MaxAttempts:             r.MaxAttempts,
+		CooldownMs:              cooldownMs,
+		CircuitBreakerThreshold: r.CircuitBreakerThreshold,
+	}
 }

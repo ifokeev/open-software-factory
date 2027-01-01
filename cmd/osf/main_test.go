@@ -2,11 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ifokeev/open-software-factory/internal/state"
 )
 
 func TestCLIHelpAndSubcommandsJSON(t *testing.T) {
@@ -75,6 +79,46 @@ func TestCLIHelpAndSubcommandsJSON(t *testing.T) {
 		lines := strings.Fields(compOut.String())
 		if !slices.Contains(lines, "fix-issue") {
 			t.Fatalf("expected fix-issue in completion output, got %v", lines)
+		}
+	})
+
+	t.Run("state list show and reset --json with --state-dir", func(t *testing.T) {
+		dir := t.TempDir()
+		store := &state.FileStore{BaseDir: dir}
+		st, _, err := state.ValidateAndMerge(nil, []byte(`{"cursor":{"page":3},"data":{"ok":true}}`), state.MergeOptions{
+			AutomationID: "nightly",
+			Project:      "app",
+			Now:          time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC),
+		})
+		if err != nil {
+			t.Fatalf("ValidateAndMerge: %v", err)
+		}
+		if _, err := store.Save(context.Background(), st, "", nil); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+
+		var listOut bytes.Buffer
+		if err := runWithWriters([]string{"state", "list", "--state-dir", dir, "--json"}, strings.NewReader(""), &listOut); err != nil {
+			t.Fatalf("state list --json failed: %v", err)
+		}
+		if !strings.Contains(listOut.String(), `"automationId": "nightly"`) {
+			t.Fatalf("unexpected state list output: %s", listOut.String())
+		}
+
+		var showOut bytes.Buffer
+		if err := runWithWriters([]string{"state", "show", "nightly", "--project", "app", "--state-dir", dir, "--json"}, strings.NewReader(""), &showOut); err != nil {
+			t.Fatalf("state show --json failed: %v", err)
+		}
+		if !strings.Contains(showOut.String(), `"page": 3`) {
+			t.Fatalf("unexpected state show output: %s", showOut.String())
+		}
+
+		var resetOut bytes.Buffer
+		if err := runWithWriters([]string{"state", "reset", "nightly", "--project", "app", "--state-dir", dir, "--json"}, strings.NewReader(""), &resetOut); err != nil {
+			t.Fatalf("state reset --json failed: %v", err)
+		}
+		if !strings.Contains(resetOut.String(), `"reset": true`) {
+			t.Fatalf("unexpected state reset output: %s", resetOut.String())
 		}
 	})
 }

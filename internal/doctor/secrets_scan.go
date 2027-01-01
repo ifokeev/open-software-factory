@@ -287,3 +287,18 @@ func isSuspiciousKeyValue(key, value string) bool {
 	}
 	return true
 }
+
+// ContainsSecretSignature reports whether text matches any high-confidence credential or private-key pattern.
+func ContainsSecretSignature(text string) bool {
+	for _, pat := range tokenLeakPatterns {
+		if pat.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsSuspiciousKeyValue reports whether a key/value pair looks like a hardcoded credential literal.
+func IsSuspiciousKeyValue(key, value string) bool {
+	return isSuspiciousKeyValue(key, value)
+}

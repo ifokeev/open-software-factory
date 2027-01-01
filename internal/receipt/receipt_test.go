@@ -1,6 +1,11 @@
 package receipt
 
 import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -86,5 +91,98 @@ func TestFinalizeScrubsSecretsAndIsDeterministic(t *testing.T) {
 		!strings.Contains(md, "## Cross-Harness Review") ||
 		!strings.Contains(md, r1.ReceiptSHA256) {
 		t.Fatalf("unexpected Markdown rendering:\n%s", md)
+	}
+}
+
+func TestEncodeAndParseMarkerLatestAndContext(t *testing.T) {
+	ts := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	r1 := &RunReceipt{
+		GeneratedAt:  ts,
+		AutomationID: "fix-issue",
+		Branch:       "factory/fix-issue-7",
+		HeadSHA:      "1111111111111111111111111111111111111111",
+		Harness:      "codex",
+		Attempt:      1,
+		Checks: []CheckResult{
+			{Name: "unit-tests", Passed: false},
+		},
+		ReceiptSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	r2 := &RunReceipt{
+		GeneratedAt:  ts.Add(time.Minute),
+		AutomationID: "fix-issue",
+		Branch:       "factory/fix-issue-7",
+		HeadSHA:      "2222222222222222222222222222222222222222",
+		Harness:      "codex",
+		Attempt:      2,
+		Resumed:      true,
+		Checks: []CheckResult{
+			{Name: "unit-tests", Passed: true},
+		},
+		Review:        &ReviewResult{Harness: "claude-code", Adapter: "claude-code", Verdict: "REQUEST_CHANGES"},
+		ReceiptSHA256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+	}
+
+	m1, err := EncodeMarker(r1)
+	if err != nil {
+		t.Fatalf("EncodeMarker r1: %v", err)
+	}
+	m2, err := EncodeMarker(r2)
+	if err != nil {
+		t.Fatalf("EncodeMarker r2: %v", err)
+	}
+
+	body := "## Why\nSome body\n\n" + m1 + "\n\nSome prose\n\n" + m2 + "\n"
+	parsed, ok := ParseMarker(body)
+	if !ok {
+		t.Fatal("expected ParseMarker to succeed")
+	}
+	if parsed.Attempt != 2 || parsed.ChecksPassed != 1 || parsed.ChecksFailed != 0 || parsed.ReviewVerdict != "REQUEST_CHANGES" {
+		t.Fatalf("unexpected parsed marker: %+v", parsed)
+	}
+
+	ctxText := FormatPriorContext(parsed, 42, "https://github.com/myorg/app/pull/42", []string{"Review (REQUEST_CHANGES): Add regression test"})
+	if !strings.Contains(ctxText, "Existing Open PR: #42") ||
+		!strings.Contains(ctxText, "Previous Attempt: #2") ||
+		!strings.Contains(ctxText, "Add regression test") {
+		t.Fatalf("unexpected FormatPriorContext output:\n%s", ctxText)
+	}
+}
+
+func TestSendCallbackSignsPayloadHMAC(t *testing.T) {
+	const secret = "callback-hmac-secret-123"
+	var gotSig string
+	var gotPayload CallbackPayload
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotSig = r.Header.Get("X-OSF-Signature-256")
+		body, _ := io.ReadAll(r.Body)
+		if want := SignCallbackPayload(secret, body); gotSig != want {
+			http.Error(w, "bad sig", http.StatusUnauthorized)
+			return
+		}
+		_ = json.Unmarshal(body, &gotPayload)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	rec := &RunReceipt{
+		AutomationID:  "fix-issue",
+		Repo:          "myorg/app",
+		Harness:       "codex",
+		AgentDuration: 4200,
+		Checks: []CheckResult{
+			{Name: "test", Passed: true},
+			{Name: "lint", Passed: false},
+		},
+		DraftPR:       &DraftPRReceipt{Number: 12},
+		ReceiptSHA256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+	}
+	payload := BuildCallbackPayload(rec, "fix-issue:myorg/app#7", "check_failed")
+	if err := SendCallback(context.Background(), srv.Client(), srv.URL, secret, payload); err != nil {
+		t.Fatalf("SendCallback failed: %v", err)
+	}
+	if gotPayload.ItemKey != "fix-issue:myorg/app#7" || gotPayload.Outcome != "check_failed" || gotPayload.ChecksPassed != 1 || gotPayload.ChecksFailed != 1 || gotPayload.PRNumber != 12 {
+		t.Fatalf("unexpected payload: %+v", gotPayload)
 	}
 }

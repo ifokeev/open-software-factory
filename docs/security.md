@@ -60,7 +60,7 @@ When an automation declares post-agent `checks:` or a cross-harness `review:`, `
 - `VAULT_*` (HashiCorp Vault)
 - `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`
 - `GOOGLE_APPLICATION_CREDENTIALS`
-- `GITHUB_APP_PRIVATE_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`
+- `GITHUB_APP_PRIVATE_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, `OSF_RECEIPT_CALLBACK_SECRET`
 
 Only secrets explicitly declared under `projects.<id>.secrets` are injected (`env` or `0600` ephemeral file shredded on exit). All stdout/stderr from the child harness passes through a chunk-safe `RedactingWriter` that masks plaintext, standard base64, raw base64, and URL-encoded forms of resolved secrets (plus ephemeral GitHub App tokens), and emits `::add-mask::` annotations when running in GitHub Actions.
 
@@ -82,6 +82,12 @@ After the agent exits, `osf-broker` inspects git status and diff before committi
 - Branch names must stay under `github.branchPrefix` (default `factory/`) and cannot target protected branches (`main`, `master`).
 - Pull requests are opened as drafts when `github.draftPrOnly: true`.
 
+### 4b. Tier 1/2/3 State Boundaries & Secret-Leak Refusal
+
+- **Deterministic PR Resume & Allowlisted Feedback:** Resumed Draft PRs inject `<!-- osf-receipt:v1 ... -->` metadata plus up to 3 recent review or issue comments strictly authored by `github.allowedActorIds` (comments from unallowlisted GitHub users are silently dropped).
+- **Signed Telemetry Callbacks:** `OSF_RECEIPT_CALLBACK_SECRET` is listed in `MasterSecretEnvVars` and scrubbed from every `osf-agent` and `checks:` child environment so untrusted agents cannot forge `POST /callbacks/receipt` calls to `IngressGuardDO`.
+- **Cross-Run State Isolation (`state:`):** `osf validate` and `OrphanBranchStore` forbid targeting `main`, `master`, or `.github/*`. Before saving `OSF_STATE_OUT` or `OSF_ARTIFACTS_OUT_DIR` files, `osf-run` rejects size overflows, symlinks, `..` / `.github/workflows/` paths, sensitive credential keys, known token prefixes (`ghp_`, `sk-`, `ops_eyJ`), and any resolved project secrets (`NewRedactingWriter` mismatch).
+
 ### 5. Zero-Secrets Cloud-Init & Asymmetric Mesh ACLs
 
 Terraform `cloud-init` templates (`osf-linux-vm` and `osf-headscale`) contain zero persistent credentials (no 1Password service account tokens, GitHub runner tokens, or R2 keys in cloud-init metadata). Post-boot secrets are streamed directly over authenticated SSH or the private overlay network. When Headscale is enabled, its ACL policy (`acl.hujson`) allows `group:operators` → `tag:osf-runtime` on ports `22` and `3000-9999` while denying runtime-to-operator and runtime-to-runtime connections.
@@ -99,6 +105,7 @@ Terraform `cloud-init` templates (`osf-linux-vm` and `osf-headscale`) contain ze
 | `TestSecurity_HostPolicyEnforcement` | Confirms `VerifyRun` denies unapproved repos, actors, harness commands, and `workdirRoot` path escapes. |
 | `TestSecurity_HeadscaleAsymmetricACLAudit` | Audits `acl.hujson.tftpl` to confirm `group:operators` → `tag:osf-runtime` is one-way with zero reverse runtime rules. |
 | `TestSecurity_CloudInitZeroSecretsAudit` | Audits `cloud-init.yaml.tftpl` files across VM and Headscale modules to verify zero embedded tokens or `LITESTREAM_SECRET_ACCESS_KEY` values. |
+| `TestSecurity_StateSecretLeakAndTraversalRefusal` | Confirms `state.ValidateAndMerge` refuses secret values/signatures, path traversals, and symlink escapes; `osf validate` rejects `state.branch: main/master`; `ScrubMasterEnv` strips `OSF_RECEIPT_CALLBACK_SECRET`; and `manifest.json` stays zero-knowledge. |
 
 Run the security suite directly:
 

@@ -160,6 +160,9 @@
               "cancel",
               "ignore"
             ]
+          },
+          "retry": {
+            "$ref": "#/$defs/retryPolicy"
           }
         }
       }
@@ -205,6 +208,9 @@
               "cancel",
               "ignore"
             ]
+          },
+          "retry": {
+            "$ref": "#/$defs/retryPolicy"
           }
         }
       }
@@ -261,6 +267,12 @@
             "type": "string"
           },
           "trustCloudflareHmac": {
+            "type": "boolean"
+          },
+          "retry": {
+            "$ref": "#/$defs/retryPolicy"
+          },
+          "stateEnabled": {
             "type": "boolean"
           },
           "triggers": {
@@ -550,6 +562,24 @@
       "type": "string",
       "minLength": 1,
       "pattern": "\\S"
+    },
+    "retryPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxAttempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cooldownMs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "circuitBreakerThreshold": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     }
   }
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/ifokeev/open-software-factory/internal/scaffold"
 	"github.com/ifokeev/open-software-factory/internal/selfupdate"
 	"github.com/ifokeev/open-software-factory/internal/spec"
+	"github.com/ifokeev/open-software-factory/internal/state"
 	"github.com/ifokeev/open-software-factory/internal/status"
 )
 
@@ -74,6 +75,8 @@ func runWithWriters(args []string, stdin io.Reader, stdout io.Writer) error {
 		return cmdDashboard(args[1:], stdout)
 	case "mcp":
 		return cmdMCP(args[1:], stdin, stdout)
+	case "state":
+		return cmdState(args[1:], stdout)
 	case "update":
 		return cmdUpdate(args[1:], stdout)
 	case "completions":
@@ -103,6 +106,7 @@ Usage:
   osf harnesses [--json]                                               List all built-in coding agent harness adapters & aliases
   osf resolve-dispatch [flags]                                         Validate workflow_dispatch inputs and print execution plan
   osf runtime <bootstrap|status|revoke> <name> [flags]                 Commission, inspect, or revoke an isolated Linux VM runtime
+  osf state <list|show|reset> [automation-id] [dir] [flags]            Inspect or reset persisted cross-run automation state
   osf dashboard [dir] [--host 127.0.0.1] [--port 8787] [--no-github]   Serve local read-only Web dashboard
   osf mcp [dir]                                                        Run read-only stdio JSON-RPC 2.0 MCP server
   osf update [--check] [--version tag] [--include-runner] [--json]     Self-update osf with checksum verification
@@ -865,4 +869,144 @@ func cmdComplete(args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, c)
 	}
 	return nil
+}
+
+func cmdState(args []string, stdout io.Writer) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: osf state <list|show|reset> [automation-id] [dir] [flags]")
+	}
+	sub := args[0]
+	rest := args[1:]
+
+	fs := flag.NewFlagSet("state "+sub, flag.ContinueOnError)
+	factoryDir := fs.String("factory-dir", "", "Path to factory repository root")
+	projectFlag := fs.String("project", "", "Project ID (auto-detected from automation frontmatter when omitted)")
+	branchFlag := fs.String("branch", "", "State branch name (defaults to automation state.branch or 'osf-state')")
+	stateDir := fs.String("state-dir", "", "Optional local state directory overriding orphan Git branch")
+	asJSON := fs.Bool("json", false, "Emit state output as JSON")
+
+	valued := map[string]bool{
+		"factory-dir": true, "project": true, "branch": true, "state-dir": true,
+	}
+	if err := fs.Parse(normalizeArgs(rest, valued)); err != nil {
+		return err
+	}
+
+	resolveStore := func(dir, branch string) state.Store {
+		if strings.TrimSpace(*stateDir) != "" {
+			return &state.FileStore{BaseDir: *stateDir}
+		}
+		if strings.TrimSpace(branch) == "" {
+			branch = state.DefaultBranch
+		}
+		return &state.OrphanBranchStore{RepoDir: dir, Branch: branch}
+	}
+
+	ctx := context.Background()
+	switch sub {
+	case "list":
+		dir := "."
+		if *factoryDir != "" {
+			dir = *factoryDir
+		} else if fs.NArg() > 0 {
+			dir = fs.Arg(0)
+		}
+		store := resolveStore(dir, *branchFlag)
+		items, err := store.List(ctx)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			if items == nil {
+				items = []state.StateSummary{}
+			}
+			return writeJSON(stdout, items)
+		}
+		if len(items) == 0 {
+			fmt.Fprintln(stdout, "No persisted cross-run automation state entries found.")
+			return nil
+		}
+		fmt.Fprintf(stdout, "%-24s %-16s %-6s %-9s %s\n", "AUTOMATION", "PROJECT", "RUNS", "ARTIFACTS", "UPDATED")
+		for _, it := range items {
+			fmt.Fprintf(stdout, "%-24s %-16s %-6d %-9d %s\n",
+				it.AutomationID, it.Project, it.RunCount, it.ArtifactCount, it.UpdatedAt.UTC().Format(time.RFC3339))
+		}
+		return nil
+
+	case "show", "reset":
+		if fs.NArg() < 1 {
+			return fmt.Errorf("usage: osf state %s <automation-id> [dir] [--project <id>] [--branch <name>] [--state-dir <path>] [--json]", sub)
+		}
+		autoID := fs.Arg(0)
+		dir := "."
+		if *factoryDir != "" {
+			dir = *factoryDir
+		} else if fs.NArg() > 1 {
+			dir = fs.Arg(1)
+		}
+
+		project := *projectFlag
+		branch := *branchFlag
+		if tree, err := spec.LoadFactoryTree(dir); err == nil {
+			if auto, ok := tree.Automations[autoID]; ok {
+				if project == "" {
+					project = auto.Project
+				}
+				if branch == "" && auto.State != nil {
+					branch = auto.State.EffectiveBranch()
+				}
+			}
+		}
+		if project == "" {
+			return fmt.Errorf("--project is required when automation %q cannot be resolved from %s", autoID, dir)
+		}
+		store := resolveStore(dir, branch)
+
+		if sub == "reset" {
+			if err := store.Reset(ctx, autoID, project); err != nil {
+				return err
+			}
+			if *asJSON {
+				return writeJSON(stdout, map[string]any{
+					"reset":        true,
+					"automationId": autoID,
+					"project":      project,
+				})
+			}
+			fmt.Fprintf(stdout, "Reset cross-run state for %s/%s.\n", autoID, project)
+			return nil
+		}
+
+		st, err := store.Load(ctx, autoID, project)
+		if err != nil {
+			return err
+		}
+		if st == nil {
+			if *asJSON {
+				return writeJSON(stdout, map[string]any{
+					"found":        false,
+					"automationId": autoID,
+					"project":      project,
+				})
+			}
+			fmt.Fprintf(stdout, "No persisted state found for %s/%s.\n", autoID, project)
+			return nil
+		}
+		if *asJSON {
+			return writeJSON(stdout, st)
+		}
+		fmt.Fprintf(stdout, "Automation: %s (%s)\nRun Count:  %d\nUpdated:    %s\nArtifacts:  %d\n",
+			st.AutomationID, st.Project, st.RunCount, st.UpdatedAt.UTC().Format(time.RFC3339), len(st.Artifacts))
+		if len(st.Cursor) > 0 {
+			rawCur, _ := json.Marshal(st.Cursor)
+			fmt.Fprintf(stdout, "Cursor:     %s\n", string(rawCur))
+		}
+		for _, a := range st.Artifacts {
+			fmt.Fprintf(stdout, "  - [%s] %s (%d bytes)\n", a.Scope, a.Path, a.SizeBytes)
+		}
+		return nil
+
+	default:
+		return fmt.Errorf("unknown state subcommand %q (expected list, show, reset)", sub)
+	}
 }

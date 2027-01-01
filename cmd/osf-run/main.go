@@ -22,6 +22,7 @@ import (
 	"github.com/ifokeev/open-software-factory/internal/receipt"
 	"github.com/ifokeev/open-software-factory/internal/secrets"
 	"github.com/ifokeev/open-software-factory/internal/spec"
+	"github.com/ifokeev/open-software-factory/internal/state"
 )
 
 var version = "dev"
@@ -111,6 +112,9 @@ func runBroker(args []string) error {
 	allowedSignersFile := fs.String("allowed-signers-file", "", "Optional SSH allowedSignersFile for git verify-commit")
 	stepSummaryFile := fs.String("step-summary-file", os.Getenv("GITHUB_STEP_SUMMARY"), "Path to write Markdown run summary")
 	receiptFile := fs.String("receipt-file", "", "Optional path to write JSON execution receipt")
+	stateDir := fs.String("state-dir", "", "Optional local directory for Tier 3 cross-run state storage (defaults to orphan Git branch)")
+	statePush := fs.Bool("state-push", false, "Push updated orphan state branch (e.g. osf-state) to origin after persistence")
+	receiptCallbackURL := fs.String("receipt-callback-url", os.Getenv("OSF_RECEIPT_CALLBACK_URL"), "Optional Cloudflare Ingress /callbacks/receipt URL for signed run telemetry")
 	dryRun := fs.Bool("dry-run", false, "Validate spec, check policy, and print execution plan without launching coding CLI")
 	showVersion := fs.Bool("version", false, "Print version")
 
@@ -226,7 +230,10 @@ func runBroker(args []string) error {
 	var ghClient *githubapp.Client
 	var ghToken string
 	var verified *githubapp.VerifiedEvent
-	var baseSHA, branchName string
+	var baseSHA, startSHA, branchName string
+	var resumed bool
+	attempt := 1
+	itemKey := computeWorkItemKey(plan.AutomationID, proj.Repo, *triggerType, plan.WebhookSource, plan.ExternalID, *issueNum)
 
 	if *cloneAndPR && !*dryRun {
 		if tree.Factory.GitHub.AppID == "" || tree.Factory.GitHub.AppPrivateKeyRef == "" {
@@ -266,6 +273,9 @@ func runBroker(args []string) error {
 		if err != nil {
 			return err
 		}
+		if verified.ItemNumber > 0 {
+			itemKey = computeWorkItemKey(plan.AutomationID, proj.Repo, *triggerType, plan.WebhookSource, plan.ExternalID, verified.ItemNumber)
+		}
 
 		if err := os.MkdirAll(filepath.Dir(wd), 0o775); err != nil {
 			return err
@@ -274,16 +284,10 @@ func runBroker(args []string) error {
 		if branchPrefix == "" {
 			branchPrefix = "factory/"
 		}
-		if verified.ItemNumber > 0 {
-			branchName = fmt.Sprintf("%s%s-%d-%d", branchPrefix, plan.AutomationID, verified.ItemNumber, time.Now().UTC().Unix()%100000)
-		} else if plan.ExternalID != "" {
-			branchName = fmt.Sprintf("%s%s-%s-%d", branchPrefix, plan.AutomationID, sanitizeBranchSegment(plan.ExternalID), time.Now().UTC().Unix()%100000)
-		} else {
-			branchName = fmt.Sprintf("%s%s-0-%d", branchPrefix, plan.AutomationID, time.Now().UTC().Unix()%100000)
-		}
+		branchName = resolveWorkingBranch(branchPrefix, plan.AutomationID, plan.ExternalID, verified, time.Now().UTC())
 		repoURL := strings.TrimRight(*githubGitURL, "/") + "/" + proj.Repo + ".git"
 
-		baseSHA, err = gitBroker.CloneAndBranch(ctx, repoURL, ghToken, wd, branchName, verified.BaseRef)
+		baseSHA, startSHA, resumed, err = gitBroker.CloneOrResumeBranch(ctx, repoURL, ghToken, wd, branchName, verified.BaseRef, branchPrefix)
 		if err != nil {
 			return err
 		}
@@ -292,11 +296,26 @@ func runBroker(args []string) error {
 			_ = makeGroupWritable(wd)
 		}
 
-		promptBuilder.WriteString(fmt.Sprintf("\n\n## Verified GitHub Context\n- Repository: %s\n- Base Branch: %s\n- Working Branch: %s\n",
-			verified.Repo, verified.BaseRef, branchName))
+		promptBuilder.WriteString(fmt.Sprintf("\n\n## Verified GitHub Context\n- Repository: %s\n- Base Branch: %s\n- Working Branch: %s (resumed: %t)\n",
+			verified.Repo, verified.BaseRef, branchName, resumed))
 		if verified.ItemNumber > 0 {
 			promptBuilder.WriteString(fmt.Sprintf("- Item: #%d (%s)\n- Title: %s\n\n### Description\n%s\n",
 				verified.ItemNumber, verified.URL, verified.Title, verified.Body))
+		}
+		if resumed {
+			existingPR, findErr := ghClient.FindOpenPRByHead(ctx, ghToken, proj.Repo, branchName)
+			if findErr == nil && existingPR != nil {
+				marker, hasMarker := receipt.ParseMarker(existingPR.Body)
+				if hasMarker && marker.Attempt > 0 {
+					attempt = marker.Attempt + 1
+				} else {
+					attempt = 2
+				}
+				feedback, _ := ghClient.FetchRecentReviewFeedback(ctx, ghToken, proj.Repo, existingPR.Number, tree.Factory.GitHub.AllowedActorIds)
+				if priorCtx := receipt.FormatPriorContext(marker, existingPR.Number, existingPR.HTMLURL, feedback); priorCtx != "" {
+					promptBuilder.WriteString(priorCtx)
+				}
+			}
 		}
 		if plan.WebhookProvider == "generic" {
 			promptBuilder.WriteString("\n## Verified Webhook Context\n")
@@ -335,6 +354,88 @@ func runBroker(args []string) error {
 		promptBuilder.Write(extra)
 	}
 
+	childEnv := make(map[string]string, len(resolved.Env)+4)
+	for k, v := range resolved.Env {
+		childEnv[k] = v
+	}
+
+	var stateStore state.Store
+	var prevState *state.AutomationState
+	var stateOutFile, artifactsOutDir string
+	if auto.State != nil && auto.State.Enabled && !*dryRun {
+		if strings.TrimSpace(*stateDir) != "" {
+			stateStore = &state.FileStore{BaseDir: *stateDir}
+		} else {
+			stateStore = &state.OrphanBranchStore{
+				RepoDir: *factoryDir,
+				Branch:  auto.State.EffectiveBranch(),
+				Push:    *statePush,
+			}
+		}
+
+		var loadErr error
+		prevState, loadErr = stateStore.Load(ctx, plan.AutomationID, plan.Project)
+		if loadErr != nil {
+			return fmt.Errorf("load persistent state: %w", loadErr)
+		}
+
+		stateStageRoot, err := os.MkdirTemp("", "osf-state-stage-*")
+		if err != nil {
+			return fmt.Errorf("create state stage dir: %w", err)
+		}
+		defer os.RemoveAll(stateStageRoot)
+		_ = os.Chmod(stateStageRoot, 0o755)
+
+		stateInFile := filepath.Join(stateStageRoot, "state-in.json")
+		stateOutDir := filepath.Join(stateStageRoot, "out")
+		artifactsInDir := filepath.Join(stateStageRoot, "artifacts-in")
+		artifactsOutDir = filepath.Join(stateStageRoot, "artifacts-out")
+		stateOutFile = filepath.Join(stateOutDir, "state.json")
+
+		if err := os.MkdirAll(stateOutDir, 0o775); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(artifactsInDir, 0o755); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(artifactsOutDir, 0o775); err != nil {
+			return err
+		}
+		if *agentUser != "" {
+			_ = os.Chmod(stateOutDir, 0o775)
+			_ = os.Chmod(artifactsOutDir, 0o775)
+		}
+
+		var inBytes []byte
+		if prevState != nil {
+			inBytes, err = json.MarshalIndent(prevState, "", "  ")
+			if err != nil {
+				return fmt.Errorf("marshal state input: %w", err)
+			}
+			inBytes = append(inBytes, '\n')
+		} else {
+			inBytes = []byte("{}\n")
+		}
+		if err := os.WriteFile(stateInFile, inBytes, 0o444); err != nil {
+			return fmt.Errorf("write OSF_STATE_IN: %w", err)
+		}
+
+		if auto.State.PersistArtifacts {
+			if _, err := stateStore.StageArtifacts(ctx, plan.AutomationID, plan.Project, artifactsInDir); err != nil {
+				return fmt.Errorf("stage prior artifacts: %w", err)
+			}
+		}
+
+		childEnv["OSF_STATE_IN"] = stateInFile
+		childEnv["OSF_STATE_OUT"] = stateOutFile
+		childEnv["OSF_ARTIFACTS_IN_DIR"] = artifactsInDir
+		childEnv["OSF_ARTIFACTS_OUT_DIR"] = artifactsOutDir
+
+		promptBuilder.WriteString(state.FormatPromptContext(
+			prevState, stateInFile, stateOutFile, artifactsInDir, artifactsOutDir, auto.State.PersistArtifacts,
+		))
+	}
+
 	if os.Getenv("GITHUB_ACTIONS") == "true" && len(resolved.ByKey) > 0 {
 		secrets.EmitGitHubActionsMasks(os.Stdout, resolved.ByKey)
 	}
@@ -349,7 +450,7 @@ func runBroker(args []string) error {
 		ExtraArgs:        hCfg.Args,
 		PromptMode:       hCfg.PromptMode,
 		Timeout:          timeout,
-		Env:              resolved.Env,
+		Env:              childEnv,
 		SecretsByKey:     resolved.ByKey,
 		FactorySkillsDir: filepath.Join(tree.RootDir, "skills"),
 		AgentAuthDir:     *agentAuthDir,
@@ -361,10 +462,6 @@ func runBroker(args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := adapter.Run(ctx, req)
-	if err != nil {
-		return err
-	}
 
 	var policySHA256 string
 	if polPath != "" {
@@ -372,6 +469,36 @@ func runBroker(args []string) error {
 			sum := sha256.Sum256(rawPol)
 			policySHA256 = hex.EncodeToString(sum[:])
 		}
+	}
+
+	res, err := adapter.Run(ctx, req)
+	if err != nil {
+		if !*dryRun {
+			failRec := &receipt.RunReceipt{
+				SchemaVersion: receipt.SchemaVersion,
+				GeneratedAt:   time.Now().UTC(),
+				AutomationID:  plan.AutomationID,
+				Project:       plan.Project,
+				Repo:          proj.Repo,
+				Runtime:       plan.Runtime,
+				Harness:       plan.Harness,
+				Adapter:       hCfg.EffectiveAdapter(plan.Harness),
+				Model:         hCfg.Model,
+				TriggerType:   *triggerType,
+				ActorID:       plan.EffectiveActorID,
+				DeliveryID:    *deliveryID,
+				Attempt:       attempt,
+				Resumed:       resumed,
+				SpecSHA256:    pol.SpecSHA256,
+				PolicySHA256:  policySHA256,
+				BaseSHA:       baseSHA,
+				Branch:        branchName,
+				AgentExitCode: 1,
+			}
+			_ = failRec.Finalize(resolved.ByKey)
+			reportReceiptCallback(ctx, *receiptCallbackURL, failRec, itemKey, "failure")
+		}
+		return err
 	}
 
 	runRec := &receipt.RunReceipt{
@@ -387,6 +514,8 @@ func runBroker(args []string) error {
 		TriggerType:   *triggerType,
 		ActorID:       plan.EffectiveActorID,
 		DeliveryID:    *deliveryID,
+		Attempt:       attempt,
+		Resumed:       resumed,
 		SpecSHA256:    pol.SpecSHA256,
 		PolicySHA256:  policySHA256,
 		BaseSHA:       baseSHA,
@@ -419,6 +548,7 @@ func runBroker(args []string) error {
 			if chkErr != nil {
 				_ = runRec.Finalize(resolved.ByKey)
 				_ = persistRunArtifacts(*stepSummaryFile, *receiptFile, plan, res, runRec, "", branchName, nil)
+				reportReceiptCallback(ctx, *receiptCallbackURL, runRec, itemKey, "check_failed")
 				return fmt.Errorf("check %q execution failed: %w", chk.DisplayName(), chkErr)
 			}
 			runRec.Checks = append(runRec.Checks, receipt.CheckResult{
@@ -433,6 +563,7 @@ func runBroker(args []string) error {
 			if chk.IsRequired() && !chkRes.Passed {
 				_ = runRec.Finalize(resolved.ByKey)
 				_ = persistRunArtifacts(*stepSummaryFile, *receiptFile, plan, res, runRec, "", branchName, nil)
+				reportReceiptCallback(ctx, *receiptCallbackURL, runRec, itemKey, "check_failed")
 				return fmt.Errorf("required check %q failed with exit code %d", chk.DisplayName(), chkRes.ExitCode)
 			}
 		}
@@ -459,7 +590,7 @@ func runBroker(args []string) error {
 				revTimeout = parsed
 			}
 		}
-		diffCtx, _ := gitBroker.CaptureDiff(ctx, wd, baseSHA)
+		diffCtx, _ := gitBroker.CaptureDiff(ctx, wd, startSHA)
 		revPrompt := strings.TrimSpace(auto.Review.Prompt)
 		if revPrompt == "" {
 			revPrompt = "Review the repository changes critically for correctness, regressions, edge cases, and security issues. End with a line containing exactly `VERDICT: APPROVE`, `VERDICT: COMMENT`, or `VERDICT: REQUEST_CHANGES`."
@@ -490,6 +621,7 @@ func runBroker(args []string) error {
 		if revErr != nil {
 			_ = runRec.Finalize(resolved.ByKey)
 			_ = persistRunArtifacts(*stepSummaryFile, *receiptFile, plan, res, runRec, "", branchName, nil)
+			reportReceiptCallback(ctx, *receiptCallbackURL, runRec, itemKey, "review_rejected")
 			return fmt.Errorf("cross-harness review failed: %w", revErr)
 		}
 		verdict := receipt.ParseReviewVerdict(revRes.Summary)
@@ -504,6 +636,7 @@ func runBroker(args []string) error {
 		if auto.Review.FailOnRequestChanges && verdict == "REQUEST_CHANGES" {
 			_ = runRec.Finalize(resolved.ByKey)
 			_ = persistRunArtifacts(*stepSummaryFile, *receiptFile, plan, res, runRec, "", branchName, nil)
+			reportReceiptCallback(ctx, *receiptCallbackURL, runRec, itemKey, "review_rejected")
 			return fmt.Errorf("cross-harness review returned REQUEST_CHANGES")
 		}
 	}
@@ -519,8 +652,9 @@ func runBroker(args []string) error {
 		} else if plan.ExternalID != "" {
 			commitMsg = fmt.Sprintf("factory(%s): address %s", plan.AutomationID, plan.ExternalID)
 		}
-		headSHA, changedFiles, err = gitBroker.ValidateAndPushBranch(ctx, wd, ghToken, baseSHA, tree.Factory.GitHub.BranchPrefix, commitMsg)
+		headSHA, changedFiles, err = gitBroker.ValidateAndPushBranch(ctx, wd, ghToken, startSHA, tree.Factory.GitHub.BranchPrefix, commitMsg)
 		if err != nil && !errors.Is(err, githubapp.ErrNoChanges) {
+			reportReceiptCallback(ctx, *receiptCallbackURL, runRec, itemKey, "failure")
 			return err
 		}
 		if err == nil {
@@ -536,14 +670,16 @@ func runBroker(args []string) error {
 			}
 			prBody := buildPRBody(plan, verified, headSHA, changedFiles, res.Summary, runRec)
 			prRes, err = ghClient.EnsureDraftPR(ctx, ghToken, githubapp.DraftPRRequest{
-				Repo:        proj.Repo,
-				HeadBranch:  branchName,
-				BaseBranch:  verified.BaseRef,
-				Title:       prTitle,
-				Body:        prBody,
-				DraftPROnly: tree.Factory.GitHub.DraftPROnly,
+				Repo:               proj.Repo,
+				HeadBranch:         branchName,
+				BaseBranch:         verified.BaseRef,
+				Title:              prTitle,
+				Body:               prBody,
+				DraftPROnly:        tree.Factory.GitHub.DraftPROnly,
+				UpdateExistingBody: true,
 			})
 			if err != nil {
+				reportReceiptCallback(ctx, *receiptCallbackURL, runRec, itemKey, "failure")
 				return err
 			}
 			runRec.DraftPR = &receipt.DraftPRReceipt{
@@ -555,7 +691,59 @@ func runBroker(args []string) error {
 	}
 
 	_ = runRec.Finalize(resolved.ByKey)
+
+	if stateStore != nil && !*dryRun {
+		var rawStateOut []byte
+		if rawBytes, readErr := os.ReadFile(stateOutFile); readErr == nil {
+			rawStateOut = rawBytes
+		}
+		hasArtOut := false
+		if auto.State.PersistArtifacts && artifactsOutDir != "" {
+			if entries, rdErr := os.ReadDir(artifactsOutDir); rdErr == nil && len(entries) > 0 {
+				hasArtOut = true
+			}
+		}
+		if len(rawStateOut) > 0 || hasArtOut {
+			mergedState, artifactPaths, stateErr := state.ValidateAndMerge(prevState, rawStateOut, state.MergeOptions{
+				AutomationID:     plan.AutomationID,
+				Project:          plan.Project,
+				ReceiptSHA256:    runRec.ReceiptSHA256,
+				MaxBytes:         auto.State.EffectiveMaxBytes(),
+				PersistArtifacts: auto.State.PersistArtifacts,
+				ArtifactMaxBytes: auto.State.EffectiveArtifactMaxBytes(),
+				ArtifactsOutDir:  artifactsOutDir,
+				SecretsByKey:     resolved.ByKey,
+				Now:              time.Now().UTC(),
+			})
+			if stateErr != nil {
+				return fmt.Errorf("validate persistent state output: %w", stateErr)
+			}
+			savedRef, saveErr := stateStore.Save(ctx, mergedState, artifactsOutDir, artifactPaths)
+			if saveErr != nil {
+				return fmt.Errorf("persist automation state: %w", saveErr)
+			}
+			if *stateDir != "" {
+				runRec.StateRef = &receipt.StateReceipt{
+					Store:         "file",
+					Path:          savedRef,
+					ArtifactCount: len(artifactPaths),
+				}
+			} else {
+				runRec.StateRef = &receipt.StateReceipt{
+					Store:         "git",
+					Branch:        auto.State.EffectiveBranch(),
+					CommitSHA:     savedRef,
+					ArtifactCount: len(artifactPaths),
+				}
+			}
+			_ = runRec.Finalize(resolved.ByKey)
+		}
+	}
+
 	_ = persistRunArtifacts(*stepSummaryFile, *receiptFile, plan, res, runRec, headSHA, branchName, prRes)
+	if !*dryRun {
+		reportReceiptCallback(ctx, *receiptCallbackURL, runRec, itemKey, "success")
+	}
 
 	fmt.Printf("Run completed (exit=%d, staged_skills=%v, overridden_local_skills=%v)\n",
 		res.ExitCode, res.StagedSkills, res.SkippedSkills)
@@ -566,6 +754,52 @@ func runBroker(args []string) error {
 		fmt.Printf("Summary:\n%s\n", res.Summary)
 	}
 	return nil
+}
+
+func resolveWorkingBranch(branchPrefix, automationID, externalID string, verified *githubapp.VerifiedEvent, now time.Time) string {
+	if verified != nil && verified.IsPR && verified.HeadRef != "" &&
+		strings.HasPrefix(verified.HeadRef, branchPrefix) &&
+		verified.HeadRef != "main" && verified.HeadRef != "master" {
+		return verified.HeadRef
+	}
+	if verified != nil && verified.ItemNumber > 0 {
+		return fmt.Sprintf("%s%s-%d", branchPrefix, automationID, verified.ItemNumber)
+	}
+	if strings.TrimSpace(externalID) != "" {
+		return fmt.Sprintf("%s%s-%s", branchPrefix, automationID, sanitizeBranchSegment(externalID))
+	}
+	return fmt.Sprintf("%s%s-0-%d", branchPrefix, automationID, now.UTC().Unix()%100000)
+}
+
+func computeWorkItemKey(automationID, repo, triggerType, webhookSource, externalID string, itemNumber int) string {
+	if itemNumber > 0 {
+		return fmt.Sprintf("%s:%s#%d", automationID, repo, itemNumber)
+	}
+	if strings.TrimSpace(externalID) != "" {
+		return fmt.Sprintf("%s:%s:%s", automationID, repo, strings.TrimSpace(externalID))
+	}
+	if triggerType == "cron" {
+		return fmt.Sprintf("%s:%s:cron", automationID, repo)
+	}
+	if strings.TrimSpace(webhookSource) != "" {
+		return fmt.Sprintf("%s:%s:webhook:%s", automationID, repo, strings.TrimSpace(webhookSource))
+	}
+	return fmt.Sprintf("%s:%s:manual", automationID, repo)
+}
+
+func reportReceiptCallback(ctx context.Context, callbackURL string, runRec *receipt.RunReceipt, itemKey, outcome string) {
+	if strings.TrimSpace(callbackURL) == "" {
+		return
+	}
+	secret := strings.TrimSpace(os.Getenv("OSF_RECEIPT_CALLBACK_SECRET"))
+	if secret == "" {
+		fmt.Fprintf(os.Stderr, "osf-run warning: --receipt-callback-url set but OSF_RECEIPT_CALLBACK_SECRET is empty; skipping callback\n")
+		return
+	}
+	payload := receipt.BuildCallbackPayload(runRec, itemKey, outcome)
+	if err := receipt.SendCallback(ctx, nil, callbackURL, secret, payload); err != nil {
+		fmt.Fprintf(os.Stderr, "osf-run warning: receipt callback failed: %v\n", err)
+	}
 }
 
 func sanitizeBranchSegment(raw string) string {
@@ -684,6 +918,11 @@ func buildPRBody(plan *spec.DispatchPlan, ev *githubapp.VerifiedEvent, headSHA s
 	}
 	if md := receipt.FormatMarkdown(runRec); md != "" {
 		b.WriteString(md)
+	}
+	if marker, err := receipt.EncodeMarker(runRec); err == nil && marker != "" {
+		b.WriteString("\n")
+		b.WriteString(marker)
+		b.WriteString("\n")
 	}
 	return b.String()
 }
