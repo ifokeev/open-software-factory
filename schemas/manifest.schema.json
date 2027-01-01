@@ -553,6 +553,25 @@
         "allowedActorsCount": {
           "type": "integer",
           "minimum": 1
+        },
+        "artifactStoresCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "artifactStoreTypes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "r2",
+              "s3",
+              "gcs",
+              "git-repo",
+              "cloudflare-artifacts",
+              "local"
+            ]
+          }
         }
       }
     }

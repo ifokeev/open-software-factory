@@ -1634,4 +1634,142 @@ describe("Read-only Dashboard & Cloudflare Access Auth", () => {
     expect(dispatchedCount).toBe(3);
     expect((await sendReceipt("success")).status).toBe(200);
   });
+
+  it("supports DRY_RUN_DISPATCH only in dev mode, keeps HMAC enforced, ignores it in prod, and exposes zero-knowledge artifact store counts", async () => {
+    let dispatchedCount = 0;
+    const artManifest: Manifest = {
+      ...sampleManifest,
+      inventory: {
+        secretProvidersCount: 1,
+        secretProviderTypes: ["env"],
+        projectSecretsCount: 2,
+        artifactStoresCount: 2,
+        artifactStoreTypes: ["r2", "cloudflare-artifacts"],
+        globalSkills: ["pr-hygiene"],
+        allowedActorsCount: 1,
+      },
+    };
+    const worker = createWorker({
+      manifest: artManifest,
+      fetchImpl: async (input) => {
+        if (String(input).includes("/dispatches")) {
+          dispatchedCount++;
+          return new Response(null, { status: 204 });
+        }
+        return new Response(JSON.stringify({ workflow_runs: [], runners: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    });
+
+    const devEnv: Env = {
+      INGRESS_GUARD: makeGuardNamespace(),
+      GITHUB_WEBHOOK_SECRET: "gh_sec",
+      WEBHOOK_SECRET_SENTRY: "sentry_sec",
+      GITHUB_DISPATCH_TOKEN: "gh_disp",
+      CONTROL_REPO: "myorg/my-factory",
+      DASHBOARD_ENABLED: "true",
+      DASHBOARD_DEV_BYPASS_ACCESS: "true",
+      DRY_RUN_DISPATCH: "true",
+    };
+
+    const callFetch = (req: Request, env: Env) =>
+      worker.fetch!(req as unknown as Parameters<NonNullable<typeof worker.fetch>>[0], env, {} as ExecutionContext);
+
+    // Bad HMAC still fails closed in dev dry-run mode.
+    const badReq = new Request("https://hooks.example.com/webhooks/github", {
+      method: "POST",
+      headers: { "X-Hub-Signature-256": "sha256=deadbeef", "X-GitHub-Delivery": "d-bad", "X-GitHub-Event": "issues" },
+      body: "{}",
+    });
+    expect((await callFetch(badReq, devEnv)).status).toBe(401);
+
+    // Valid GitHub webhook returns 202 with dryRun: true and zero outbound dispatch calls.
+    const ghBody = new TextEncoder().encode(
+      JSON.stringify({
+        action: "labeled",
+        repository: { full_name: "myorg/my-app" },
+        sender: { id: 2017148 },
+        label: { name: "autopilot" },
+        issue: { number: 88 },
+      }),
+    );
+    const ghSig = await signGitHubWebhook("gh_sec", ghBody);
+    const ghResp = await callFetch(
+      new Request("https://hooks.example.com/webhooks/github", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-GitHub-Event": "issues",
+          "X-GitHub-Delivery": "d-gh-dry",
+          "X-Hub-Signature-256": ghSig,
+        },
+        body: ghBody,
+      }),
+      devEnv,
+    );
+    expect(ghResp.status).toBe(202);
+    expect(await ghResp.json()).toEqual({ status: "dispatched", source: "github", dispatched: ["fix-issue"], dryRun: true });
+    expect(dispatchedCount).toBe(0);
+
+    // Valid generic webhook also short-circuits outbound dispatch in dev dry-run mode.
+    const sentryBody = new TextEncoder().encode(
+      JSON.stringify({ action: "issue.created", data: { issue: { id: "DRY-1" } } }),
+    );
+    const sentrySig = await signHmacSha256("sentry_sec", sentryBody);
+    const sentryResp = await callFetch(
+      new Request("https://hooks.example.com/webhooks/sentry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Sentry-Hook-Signature": sentrySig },
+        body: sentryBody,
+      }),
+      devEnv,
+    );
+    expect(sentryResp.status).toBe(202);
+    expect(await sentryResp.json()).toEqual({ status: "dispatched", source: "sentry", dispatched: ["triage-sentry"], dryRun: true });
+    expect(dispatchedCount).toBe(0);
+
+    // Scheduled cron skips outbound dispatch in dev dry-run mode.
+    await worker.scheduled!(
+      { scheduledTime: new Date("2026-12-14T03:15:00Z").getTime(), cron: "* * * * *", noRetry() {} },
+      devEnv,
+      {} as ExecutionContext,
+    );
+    expect(dispatchedCount).toBe(0);
+
+    // Zero-knowledge artifact store counts surface in /api/overview (dev bypass active on loopback).
+    const ovResp = await callFetch(new Request("http://127.0.0.1:8787/api/overview"), devEnv);
+    expect(ovResp.status).toBe(200);
+    const ovData = (await ovResp.json()) as {
+      inventory: { artifactStoresCount?: number; artifactStoreTypes?: string[] };
+    };
+    expect(ovData.inventory.artifactStoresCount).toBe(2);
+    expect(ovData.inventory.artifactStoreTypes).toEqual(["r2", "cloudflare-artifacts"]);
+
+    // Production mode (DASHBOARD_DEV_BYPASS_ACCESS absent): DRY_RUN_DISPATCH MUST be ignored.
+    const prodEnv: Env = {
+      INGRESS_GUARD: makeGuardNamespace(),
+      GITHUB_WEBHOOK_SECRET: "gh_sec",
+      GITHUB_DISPATCH_TOKEN: "gh_disp",
+      CONTROL_REPO: "myorg/my-factory",
+      DRY_RUN_DISPATCH: "true",
+    };
+    const prodResp = await callFetch(
+      new Request("https://hooks.example.com/webhooks/github", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-GitHub-Event": "issues",
+          "X-GitHub-Delivery": "d-gh-prod",
+          "X-Hub-Signature-256": ghSig,
+        },
+        body: ghBody,
+      }),
+      prodEnv,
+    );
+    expect(prodResp.status).toBe(202);
+    expect(await prodResp.json()).toEqual({ status: "dispatched", source: "github", dispatched: ["fix-issue"] });
+    expect(dispatchedCount).toBe(1);
+  });
 });

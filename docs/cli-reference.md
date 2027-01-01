@@ -45,10 +45,10 @@ osf validate [dir] [--json]
 
 ### `osf doctor`
 
-Run read-only, value-free preflight checks across plaintext secret scanning (`secrets`), provider binaries/env readiness (`providers`), Cloudflare manifest parity & trigger usage (`ingress`), and live VM runtime health (`runtimes`). Exits non-zero when any `fail` finding is detected so CI can gate on `osf doctor secrets .`.
+Run read-only, value-free preflight checks across plaintext secret scanning (`secrets`), provider binaries/env readiness (`providers`), artifact store config/probes/loopback SigV4 shim (`artifacts`), Cloudflare manifest parity, dispatch-matrix simulation & trigger usage (`ingress`), and live VM runtime health (`runtimes`). Exits non-zero when any `fail` finding is detected so CI can gate on `osf doctor secrets .`.
 
 ```bash
-osf doctor [all|secrets|providers|ingress|runtimes] [dir] [--factory-dir .] [--manifest path] [--probe] [--json]
+osf doctor [all|secrets|providers|artifacts|ingress|runtimes] [dir] [--factory-dir .] [--manifest path] [--probe] [--local-shim] [--json]
 ```
 
 ### `osf compile`
@@ -157,12 +157,12 @@ osf runtime revoke <runtime-name> [--factory-dir .] [--host <host>] [--tf-dir <d
 
 ### `osf state`
 
-Inspect or reset Tier 3 cross-run automation state (cursors and saved artifact file paths) stored on the isolated `osf-state` orphan Git branch or a local `--state-dir`.
+Inspect or reset Tier 3 cross-run automation state (cursors and saved artifact file paths) stored on the isolated `osf-state` orphan Git branch, a configured `artifacts/<id>.yaml` store (`--store`), or a local `--state-dir`.
 
 ```bash
-osf state list [dir] [--branch osf-state] [--state-dir path] [--json]
-osf state show <automation-id> [dir] [--project <id>] [--branch osf-state] [--state-dir path] [--json]
-osf state reset <automation-id> [dir] [--project <id>] [--branch osf-state] [--state-dir path] [--json]
+osf state list [dir] [--branch osf-state] [--store <id>] [--state-dir path] [--json]
+osf state show <automation-id> [dir] [--project <id>] [--branch osf-state] [--store <id>] [--state-dir path] [--json]
+osf state reset <automation-id> [dir] [--project <id>] [--branch osf-state] [--store <id>] [--state-dir path] [--json]
 ```
 
 ### `osf dashboard`
@@ -246,6 +246,8 @@ osf-run --automation <id> --repo <owner/name> --actor-id <id> [flags]
 | `--receipt-file` | `""` | Optional path to write SHA-256 hashed JSON execution receipt |
 | `--state-dir` | `""` | Optional local directory for Tier 3 cross-run state (defaults to orphan Git branch on `--factory-dir`) |
 | `--state-push` | `false` | Push updated orphan state branch (e.g. `osf-state`) to origin after persistence |
+| `--artifact-store` | `""` | Optional artifact store ID override from `artifacts/<id>.yaml` |
+| `--probe-state` | `false` | With `--dry-run`, verify artifact store policy, resolve temp read credentials, and print cursor/artifact summary |
 | `--receipt-callback-url` | `$OSF_RECEIPT_CALLBACK_URL` | Optional Cloudflare Ingress `/callbacks/receipt` URL for HMAC-signed telemetry |
 | `--dry-run` | `false` | Validate spec and policy and print execution plan without launching the coding CLI |
 | `--version` | `false` | Print `osf-run` and spec version |

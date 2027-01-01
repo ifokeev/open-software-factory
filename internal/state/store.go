@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Store abstracts persistence for per-automation cross-run state envelopes and optional artifacts.
@@ -18,6 +19,16 @@ type Store interface {
 	Save(ctx context.Context, st *AutomationState, artifactsOutDir string, artifactPaths []string) (ref string, err error)
 	Reset(ctx context.Context, automationID, project string) error
 	List(ctx context.Context) ([]StateSummary, error)
+}
+
+// PresignStore is optionally implemented by object-storage backends supporting read-only presigned GET URLs.
+type PresignStore interface {
+	PresignReadURLs(ctx context.Context, automationID, project string, refs []ArtifactRef, ttl time.Duration) ([]ArtifactRef, error)
+}
+
+// ProbeStore is optionally implemented by backends supporting a read-only connectivity and temp-key check.
+type ProbeStore interface {
+	Probe(ctx context.Context, automationID, project string) error
 }
 
 // FileStore persists JSON state and artifact files under a local directory (`--state-dir`).

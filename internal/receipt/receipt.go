@@ -47,6 +47,8 @@ type DraftPRReceipt struct {
 // StateReceipt records cross-run persistent state metadata committed by the broker.
 type StateReceipt struct {
 	Store         string `json:"store"`
+	StoreID       string `json:"storeId,omitempty"`
+	Prefix        string `json:"prefix,omitempty"`
 	Branch        string `json:"branch,omitempty"`
 	Path          string `json:"path,omitempty"`
 	CommitSHA     string `json:"commitSha,omitempty"`

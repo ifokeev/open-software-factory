@@ -53,6 +53,7 @@ func TestDocsSchemaCoverage(t *testing.T) {
 		"factory.schema.json":         true,
 		"secret-provider.schema.json": true,
 		"trigger.schema.json":         true,
+		"artifact-store.schema.json":  true,
 		"runtime.schema.json":         true,
 		"automation.schema.json":      true,
 	}
@@ -105,6 +106,7 @@ func TestDocsYAMLExamplesMatchSchemas(t *testing.T) {
 		"factory":         schemas.factory,
 		"secret-provider": schemas.secretProvider,
 		"trigger":         schemas.trigger,
+		"artifact-store":  schemas.artifactStore,
 		"runtime":         schemas.runtime,
 		"automation":      schemas.automation,
 	}

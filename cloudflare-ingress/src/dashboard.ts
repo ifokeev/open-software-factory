@@ -1168,6 +1168,13 @@ export function renderDashboardHTML(
           { num: String((inv.globalSkills || []).length), label: " Skills" },
           { num: String(c.allowedActorsTotal ?? inv.allowedActorsCount ?? 0), label: " Actors" },
         ];
+        if ((inv.artifactStoresCount ?? 0) > 0) {
+          const storeTypes = inv.artifactStoreTypes && inv.artifactStoreTypes.length > 0 ? inv.artifactStoreTypes.join(", ") : "configured";
+          parts.splice(4, 0, {
+            num: String(inv.artifactStoresCount),
+            label: " Artifact Stores (" + storeTypes + ")",
+          });
+        }
         parts.forEach((p, idx) => {
           if (idx > 0) {
             strip.appendChild(el("span", "manifest-strip-dot", "·"));
@@ -1432,6 +1439,16 @@ export function renderDashboardHTML(
         const zkNote = el("div", "muted", "Zero vault names, URIs, or values stored on Cloudflare.");
         zkNote.style.marginTop = "10px";
         sContainer.appendChild(zkNote);
+        if ((inv.artifactStoresCount ?? 0) > 0) {
+          const artMeta = el("div", "mono", inv.artifactStoresCount + " artifact store" + (inv.artifactStoresCount === 1 ? "" : "s"));
+          artMeta.style.marginTop = "12px";
+          sContainer.appendChild(artMeta);
+          const artRow = el("div", "pill-row");
+          for (const t of inv.artifactStoreTypes || []) {
+            artRow.appendChild(el("span", "pill pill-neutral", t));
+          }
+          sContainer.appendChild(artRow);
+        }
 
         const skills = inv.globalSkills || [];
         document.getElementById("skills-heading").textContent = "Global Skills (" + skills.length + ")";

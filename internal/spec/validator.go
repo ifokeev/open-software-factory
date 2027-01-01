@@ -44,6 +44,7 @@ type schemaSet struct {
 	factory        *jsonschema.Schema
 	secretProvider *jsonschema.Schema
 	trigger        *jsonschema.Schema
+	artifactStore  *jsonschema.Schema
 	runtime        *jsonschema.Schema
 	automation     *jsonschema.Schema
 	runnerPolicy   *jsonschema.Schema
@@ -56,6 +57,7 @@ func compileSchemas() (*schemaSet, error) {
 		"https://open-software-factory.dev/schemas/osfs-0.1/factory.schema.json":         "schemas/factory.schema.json",
 		"https://open-software-factory.dev/schemas/osfs-0.1/secret-provider.schema.json": "schemas/secret-provider.schema.json",
 		"https://open-software-factory.dev/schemas/osfs-0.1/trigger.schema.json":         "schemas/trigger.schema.json",
+		"https://open-software-factory.dev/schemas/osfs-0.1/artifact-store.schema.json":  "schemas/artifact-store.schema.json",
 		"https://open-software-factory.dev/schemas/osfs-0.1/runtime.schema.json":         "schemas/runtime.schema.json",
 		"https://open-software-factory.dev/schemas/osfs-0.1/automation.schema.json":      "schemas/automation.schema.json",
 		"https://open-software-factory.dev/schemas/osfs-0.1/runner-policy.schema.json":   "schemas/runner-policy.schema.json",
@@ -92,6 +94,9 @@ func compileSchemas() (*schemaSet, error) {
 		return nil, err
 	}
 	if set.trigger, err = load("https://open-software-factory.dev/schemas/osfs-0.1/trigger.schema.json"); err != nil {
+		return nil, err
+	}
+	if set.artifactStore, err = load("https://open-software-factory.dev/schemas/osfs-0.1/artifact-store.schema.json"); err != nil {
 		return nil, err
 	}
 	if set.runtime, err = load("https://open-software-factory.dev/schemas/osfs-0.1/runtime.schema.json"); err != nil {
@@ -157,6 +162,9 @@ func ValidateDir(rootDir string) (*FactoryTree, error) {
 		return nil, err
 	}
 	if err := validateTriggerSchemas(absRoot, schemas.trigger); err != nil {
+		return nil, err
+	}
+	if err := validateArtifactStoreSchemas(absRoot, schemas.artifactStore); err != nil {
 		return nil, err
 	}
 	if err := validateRuntimeSchemas(absRoot, schemas.runtime); err != nil {
@@ -333,6 +341,44 @@ func validateTriggerSchemas(root string, schema *jsonschema.Schema) error {
 	return nil
 }
 
+func validateArtifactStoreSchemas(root string, schema *jsonschema.Schema) error {
+	dir := filepath.Join(root, "artifacts")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() {
+			return fmt.Errorf("unexpected subdirectory artifacts/%s (only <store-id>.yaml files are allowed)", name)
+		}
+		if name == "README.md" || name == ".gitkeep" {
+			continue
+		}
+		if filepath.Ext(name) != ".yaml" {
+			return fmt.Errorf("artifacts/%s is not allowed (expected <store-id>.yaml; never commit binaries or plaintext credentials)", name)
+		}
+		id := strings.TrimSuffix(name, ".yaml")
+		if !triggerIDPattern.MatchString(id) || strings.Contains(id, "__") {
+			return fmt.Errorf("artifacts/%s filename stem %q must match ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ and cannot contain '__'", name, id)
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return err
+		}
+		if err := checkNoPlaintextSecrets("artifacts/"+name, string(raw)); err != nil {
+			return err
+		}
+		if err := validateYAMLAgainstSchema(raw, schema); err != nil {
+			return fmt.Errorf("artifacts/%s schema validation failed: %w", name, err)
+		}
+	}
+	return nil
+}
+
 func validateRuntimeSchemas(root string, schema *jsonschema.Schema) error {
 	dir := filepath.Join(root, "runtimes")
 	entries, err := os.ReadDir(dir)
@@ -468,6 +514,13 @@ func ValidateTreeInvariants(tree *FactoryTree) error {
 	}
 
 	// Validate runtimes -> projects allowlist & harness adapters.
+	for _, storeID := range SortedKeys(tree.ArtifactStores) {
+		if err := validateArtifactStoreInvariants(tree, storeID, tree.ArtifactStores[storeID]); err != nil {
+			return err
+		}
+	}
+
+	// Validate runtimes -> projects allowlist & harness adapters.
 	for _, rtName := range SortedKeys(tree.Runtimes) {
 		rt := tree.Runtimes[rtName]
 		for _, projID := range rt.Projects {
@@ -570,8 +623,21 @@ func ValidateTreeInvariants(tree *FactoryTree) error {
 			if auto.State.MaxBytes != 0 && (auto.State.MaxBytes < 1024 || auto.State.MaxBytes > 262144) {
 				return fmt.Errorf("automation %q state.maxBytes must be between 1024 and 262144", autoID)
 			}
-			if auto.State.ArtifactMaxBytes != 0 && (auto.State.ArtifactMaxBytes < 1024 || auto.State.ArtifactMaxBytes > 5242880) {
-				return fmt.Errorf("automation %q state.artifactMaxBytes must be between 1024 and 5242880", autoID)
+			maxArtifactCap := 5242880
+			if storeID := strings.TrimSpace(auto.State.Artifacts); storeID != "" {
+				st, ok := tree.ArtifactStores[storeID]
+				if !ok {
+					return fmt.Errorf("automation %q state.artifacts references unknown store %q (expected artifacts/%s.yaml)", autoID, storeID, storeID)
+				}
+				maxArtifactCap = 104857600
+				if auto.State.EffectiveAttachMode() == "presigned-read" && st.Type != "r2" && st.Type != "s3" && st.Type != "gcs" {
+					return fmt.Errorf("automation %q state.attachMode=presigned-read is only supported for r2, s3, or gcs stores (got %q)", autoID, st.Type)
+				}
+			} else if auto.State.EffectiveAttachMode() == "presigned-read" {
+				return fmt.Errorf("automation %q state.attachMode=presigned-read requires state.artifacts referencing an r2, s3, or gcs store", autoID)
+			}
+			if auto.State.ArtifactMaxBytes != 0 && (auto.State.ArtifactMaxBytes < 1024 || auto.State.ArtifactMaxBytes > maxArtifactCap) {
+				return fmt.Errorf("automation %q state.artifactMaxBytes must be between 1024 and %d", autoID, maxArtifactCap)
 			}
 		}
 		for i, trig := range auto.Triggers {
@@ -658,6 +724,138 @@ func checkNoPlaintextSecrets(contextName, content string) error {
 	for _, pat := range plaintextSecretPatterns {
 		if pat.MatchString(content) {
 			return fmt.Errorf("%s appears to contain a plaintext secret or private key; store credentials in your secret provider instead", contextName)
+		}
+	}
+	return nil
+}
+
+func validateArtifactStoreInvariants(tree *FactoryTree, storeID string, st ArtifactStore) error {
+	ctxName := "artifacts/" + storeID + ".yaml"
+	if strings.Contains(storeID, "__") {
+		return fmt.Errorf("%s store ID cannot contain '__'", ctxName)
+	}
+	prefix := st.EffectivePrefix()
+	if strings.Contains(prefix, "..") || strings.HasPrefix(prefix, "/") || strings.HasPrefix(prefix, "-") || strings.ContainsRune(prefix, '\x00') {
+		return fmt.Errorf("%s prefix %q must stay relative without '..' segments", ctxName, prefix)
+	}
+	if st.Type == "cloudflare-artifacts" && strings.Contains(prefix, "__") {
+		return fmt.Errorf("%s prefix %q cannot contain '__' for cloudflare-artifacts", ctxName, prefix)
+	}
+
+	if st.Type == "local" {
+		cleanPath := filepath.Clean(strings.TrimSpace(st.Path))
+		lower := strings.ToLower(cleanPath)
+		if strings.Contains(st.Path, "..") || strings.HasPrefix(lower, "/etc/osf") || strings.Contains(lower, "/.git") || strings.HasPrefix(lower, ".git") {
+			return fmt.Errorf("%s local path %q targets a forbidden location", ctxName, st.Path)
+		}
+		return nil
+	}
+
+	checkRef := func(field, uri string) error {
+		if strings.TrimSpace(uri) == "" {
+			return nil
+		}
+		if err := checkNoPlaintextSecrets(ctxName+" "+field, uri); err != nil {
+			return err
+		}
+		providerID, _, err := ParseSecretURI(uri)
+		if err != nil {
+			return fmt.Errorf("%s %s: %w", ctxName, field, err)
+		}
+		if _, ok := tree.Factory.SecretProviders[providerID]; !ok {
+			return fmt.Errorf("%s %s references undeclared secret provider %q (check secrets/%s.yaml)", ctxName, field, providerID, providerID)
+		}
+		return nil
+	}
+
+	if st.Auth != nil {
+		if st.Auth.TTL != "" {
+			d, err := time.ParseDuration(st.Auth.TTL)
+			if err != nil || d < time.Minute || d > 24*time.Hour {
+				return fmt.Errorf("%s auth.ttl %q must be between 1m and 24h", ctxName, st.Auth.TTL)
+			}
+		}
+		for field, uri := range map[string]string{
+			"auth.apiTokenRef":          st.Auth.APITokenRef,
+			"auth.parentAccessKeyIdRef": st.Auth.ParentAccessKeyIDRef,
+			"auth.accessKeyIdRef":       st.Auth.AccessKeyIDRef,
+			"auth.secretAccessKeyRef":   st.Auth.SecretAccessKeyRef,
+			"auth.serviceAccountKeyRef": st.Auth.ServiceAccountKeyRef,
+			"auth.tokenRef":             st.Auth.TokenRef,
+			"auth.appPrivateKeyRef":     st.Auth.AppPrivateKeyRef,
+		} {
+			if err := checkRef(field, uri); err != nil {
+				return err
+			}
+		}
+	}
+
+	authType := ""
+	if st.Auth != nil {
+		authType = st.Auth.Type
+	}
+	switch st.Type {
+	case "r2":
+		switch authType {
+		case "temp-credentials":
+			if st.Auth.APITokenRef == "" || st.Auth.ParentAccessKeyIDRef == "" {
+				return fmt.Errorf("%s r2 temp-credentials requires auth.apiTokenRef and auth.parentAccessKeyIdRef", ctxName)
+			}
+		case "static":
+			if st.Auth.AccessKeyIDRef == "" || st.Auth.SecretAccessKeyRef == "" {
+				return fmt.Errorf("%s r2 static auth requires auth.accessKeyIdRef and auth.secretAccessKeyRef", ctxName)
+			}
+		default:
+			return fmt.Errorf("%s r2 auth.type %q must be temp-credentials or static", ctxName, authType)
+		}
+	case "s3":
+		switch authType {
+		case "sts-assume-role":
+			if st.Auth.RoleARN == "" {
+				return fmt.Errorf("%s s3 sts-assume-role requires auth.roleArn", ctxName)
+			}
+		case "static":
+			if st.Auth.AccessKeyIDRef == "" || st.Auth.SecretAccessKeyRef == "" {
+				return fmt.Errorf("%s s3 static auth requires auth.accessKeyIdRef and auth.secretAccessKeyRef", ctxName)
+			}
+		default:
+			return fmt.Errorf("%s s3 auth.type %q must be sts-assume-role or static", ctxName, authType)
+		}
+	case "gcs":
+		switch authType {
+		case "downscoped-token":
+			if st.Auth.ServiceAccountKeyRef == "" && st.Auth.TargetServiceAccount == "" {
+				return fmt.Errorf("%s gcs downscoped-token requires auth.serviceAccountKeyRef or auth.targetServiceAccount", ctxName)
+			}
+		case "access-token":
+			if st.Auth.TokenRef == "" && st.Auth.ServiceAccountKeyRef == "" {
+				return fmt.Errorf("%s gcs access-token requires auth.tokenRef or auth.serviceAccountKeyRef", ctxName)
+			}
+		default:
+			return fmt.Errorf("%s gcs auth.type %q must be downscoped-token or access-token", ctxName, authType)
+		}
+	case "git-repo":
+		if authType == "" || authType == "github-app" {
+			appID := tree.Factory.GitHub.AppID
+			keyRef := tree.Factory.GitHub.AppPrivateKeyRef
+			if st.Auth != nil && st.Auth.AppID != "" {
+				appID = st.Auth.AppID
+			}
+			if st.Auth != nil && st.Auth.AppPrivateKeyRef != "" {
+				keyRef = st.Auth.AppPrivateKeyRef
+			}
+			_ = appID
+			_ = keyRef
+		} else if authType == "token" {
+			if st.Auth == nil || st.Auth.TokenRef == "" {
+				return fmt.Errorf("%s git-repo token auth requires auth.tokenRef", ctxName)
+			}
+		} else {
+			return fmt.Errorf("%s git-repo auth.type %q must be github-app or token", ctxName, authType)
+		}
+	case "cloudflare-artifacts":
+		if authType != "api-token" || st.Auth == nil || st.Auth.APITokenRef == "" {
+			return fmt.Errorf("%s cloudflare-artifacts requires auth.type=api-token and auth.apiTokenRef", ctxName)
 		}
 	}
 	return nil

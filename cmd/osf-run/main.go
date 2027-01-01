@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ifokeev/open-software-factory/internal/artifacts"
 	"github.com/ifokeev/open-software-factory/internal/githubapp"
 	"github.com/ifokeev/open-software-factory/internal/harness"
 	"github.com/ifokeev/open-software-factory/internal/policy"
@@ -114,6 +115,8 @@ func runBroker(args []string) error {
 	receiptFile := fs.String("receipt-file", "", "Optional path to write JSON execution receipt")
 	stateDir := fs.String("state-dir", "", "Optional local directory for Tier 3 cross-run state storage (defaults to orphan Git branch)")
 	statePush := fs.Bool("state-push", false, "Push updated orphan state branch (e.g. osf-state) to origin after persistence")
+	artifactStoreOverride := fs.String("artifact-store", "", "Optional artifact store ID override from artifacts/<id>.yaml")
+	probeState := fs.Bool("probe-state", false, "With --dry-run, verify artifact store policy, resolve temp read credentials, and print cursor/artifact summary")
 	receiptCallbackURL := fs.String("receipt-callback-url", os.Getenv("OSF_RECEIPT_CALLBACK_URL"), "Optional Cloudflare Ingress /callbacks/receipt URL for signed run telemetry")
 	dryRun := fs.Bool("dry-run", false, "Validate spec, check policy, and print execution plan without launching coding CLI")
 	showVersion := fs.Bool("version", false, "Print version")
@@ -239,7 +242,7 @@ func runBroker(args []string) error {
 		if tree.Factory.GitHub.AppID == "" || tree.Factory.GitHub.AppPrivateKeyRef == "" {
 			return fmt.Errorf("--clone-and-pr requires github.appId and github.appPrivateKeyRef in factory.yaml")
 		}
-		pemVal, err := resolveSingleSecretURI(ctx, reg, tree.Factory, tree.Factory.GitHub.AppPrivateKeyRef)
+		pemVal, err := reg.ResolveURI(ctx, tree.Factory, tree.Factory.GitHub.AppPrivateKeyRef)
 		if err != nil {
 			return fmt.Errorf("resolve github.appPrivateKeyRef: %w", err)
 		}
@@ -360,17 +363,73 @@ func runBroker(args []string) error {
 	}
 
 	var stateStore state.Store
+	var stateStoreType, stateStoreID, stateStorePrefix string
 	var prevState *state.AutomationState
 	var stateOutFile, artifactsOutDir string
-	if auto.State != nil && auto.State.Enabled && !*dryRun {
+	stateEnabled := auto.State != nil && auto.State.Enabled
+	if stateEnabled && (!*dryRun || *probeState) {
+		selectedStoreID := strings.TrimSpace(*artifactStoreOverride)
+		if selectedStoreID == "" && auto.State != nil {
+			selectedStoreID = strings.TrimSpace(auto.State.Artifacts)
+		}
+
 		if strings.TrimSpace(*stateDir) != "" {
 			stateStore = &state.FileStore{BaseDir: *stateDir}
+			stateStoreType = "file"
+		} else if selectedStoreID != "" {
+			storeSpec, ok := tree.ArtifactStores[selectedStoreID]
+			if !ok {
+				return fmt.Errorf("artifact store %q not found under artifacts/", selectedStoreID)
+			}
+			if err := policy.VerifyArtifactStore(pol, selectedStoreID, storeSpec); err != nil {
+				return err
+			}
+			resStore, err := artifacts.ResolveStore(ctx, artifacts.ResolveOptions{
+				Factory:         tree.Factory,
+				StoreID:         selectedStoreID,
+				StoreSpec:       storeSpec,
+				SecretsRegistry: reg,
+				GitHubAPIBase:   *githubAPIURL,
+				GitHubGitURL:    *githubGitURL,
+				OnSecret: func(label, val string) {
+					resolved.ByKey[label] = val
+				},
+			})
+			if err != nil {
+				return err
+			}
+			stateStore = resStore.Store
+			stateStoreType = resStore.Type
+			stateStoreID = resStore.ID
+			stateStorePrefix = resStore.Prefix
 		} else {
 			stateStore = &state.OrphanBranchStore{
 				RepoDir: *factoryDir,
 				Branch:  auto.State.EffectiveBranch(),
 				Push:    *statePush,
 			}
+			stateStoreType = "git"
+		}
+
+		if *probeState && *dryRun {
+			if prober, ok := stateStore.(state.ProbeStore); ok {
+				if err := prober.Probe(ctx, plan.AutomationID, plan.Project); err != nil {
+					return fmt.Errorf("state/artifact probe failed: %w", err)
+				}
+			}
+			stProbe, loadErr := stateStore.Load(ctx, plan.AutomationID, plan.Project)
+			if loadErr != nil {
+				return fmt.Errorf("state probe load failed: %w", loadErr)
+			}
+			runCount := 0
+			artCount := 0
+			if stProbe != nil {
+				runCount = stProbe.RunCount
+				artCount = len(stProbe.Artifacts)
+			}
+			fmt.Printf("State probe OK: store=%s id=%s prefix=%s attachMode=%s runCount=%d artifacts=%d\n",
+				stateStoreType, stateStoreID, stateStorePrefix, auto.State.EffectiveAttachMode(), runCount, artCount)
+			return nil
 		}
 
 		var loadErr error
@@ -406,9 +465,29 @@ func runBroker(args []string) error {
 			_ = os.Chmod(artifactsOutDir, 0o775)
 		}
 
-		var inBytes []byte
+		attachMode := auto.State.EffectiveAttachMode()
+		persistArts := auto.State.EffectivePersistArtifacts()
+		var stagedState *state.AutomationState
 		if prevState != nil {
-			inBytes, err = json.MarshalIndent(prevState, "", "  ")
+			copied := *prevState
+			copied.Artifacts = append([]state.ArtifactRef(nil), prevState.Artifacts...)
+			if attachMode == "presigned-read" {
+				if presigner, ok := stateStore.(state.PresignStore); ok {
+					signedRefs, signErr := presigner.PresignReadURLs(ctx, plan.AutomationID, plan.Project, copied.Artifacts, 15*time.Minute)
+					if signErr != nil {
+						return fmt.Errorf("presign prior artifacts: %w", signErr)
+					}
+					copied.Artifacts = signedRefs
+				} else {
+					return fmt.Errorf("store %q (%s) does not support attachMode=presigned-read", stateStoreID, stateStoreType)
+				}
+			}
+			stagedState = &copied
+		}
+
+		var inBytes []byte
+		if stagedState != nil {
+			inBytes, err = json.MarshalIndent(stagedState, "", "  ")
 			if err != nil {
 				return fmt.Errorf("marshal state input: %w", err)
 			}
@@ -420,7 +499,7 @@ func runBroker(args []string) error {
 			return fmt.Errorf("write OSF_STATE_IN: %w", err)
 		}
 
-		if auto.State.PersistArtifacts {
+		if persistArts && attachMode != "presigned-read" {
 			if _, err := stateStore.StageArtifacts(ctx, plan.AutomationID, plan.Project, artifactsInDir); err != nil {
 				return fmt.Errorf("stage prior artifacts: %w", err)
 			}
@@ -432,7 +511,7 @@ func runBroker(args []string) error {
 		childEnv["OSF_ARTIFACTS_OUT_DIR"] = artifactsOutDir
 
 		promptBuilder.WriteString(state.FormatPromptContext(
-			prevState, stateInFile, stateOutFile, artifactsInDir, artifactsOutDir, auto.State.PersistArtifacts,
+			stagedState, stateInFile, stateOutFile, artifactsInDir, artifactsOutDir, persistArts,
 		))
 	}
 
@@ -693,12 +772,13 @@ func runBroker(args []string) error {
 	_ = runRec.Finalize(resolved.ByKey)
 
 	if stateStore != nil && !*dryRun {
+		persistArts := auto.State.EffectivePersistArtifacts()
 		var rawStateOut []byte
 		if rawBytes, readErr := os.ReadFile(stateOutFile); readErr == nil {
 			rawStateOut = rawBytes
 		}
 		hasArtOut := false
-		if auto.State.PersistArtifacts && artifactsOutDir != "" {
+		if persistArts && artifactsOutDir != "" {
 			if entries, rdErr := os.ReadDir(artifactsOutDir); rdErr == nil && len(entries) > 0 {
 				hasArtOut = true
 			}
@@ -709,7 +789,7 @@ func runBroker(args []string) error {
 				Project:          plan.Project,
 				ReceiptSHA256:    runRec.ReceiptSHA256,
 				MaxBytes:         auto.State.EffectiveMaxBytes(),
-				PersistArtifacts: auto.State.PersistArtifacts,
+				PersistArtifacts: persistArts,
 				ArtifactMaxBytes: auto.State.EffectiveArtifactMaxBytes(),
 				ArtifactsOutDir:  artifactsOutDir,
 				SecretsByKey:     resolved.ByKey,
@@ -722,17 +802,25 @@ func runBroker(args []string) error {
 			if saveErr != nil {
 				return fmt.Errorf("persist automation state: %w", saveErr)
 			}
-			if *stateDir != "" {
+			if stateStoreType == "file" {
 				runRec.StateRef = &receipt.StateReceipt{
 					Store:         "file",
 					Path:          savedRef,
 					ArtifactCount: len(artifactPaths),
 				}
-			} else {
+			} else if stateStoreType == "git" {
 				runRec.StateRef = &receipt.StateReceipt{
 					Store:         "git",
 					Branch:        auto.State.EffectiveBranch(),
 					CommitSHA:     savedRef,
+					ArtifactCount: len(artifactPaths),
+				}
+			} else {
+				runRec.StateRef = &receipt.StateReceipt{
+					Store:         stateStoreType,
+					StoreID:       stateStoreID,
+					Prefix:        stateStorePrefix,
+					Path:          savedRef,
 					ArtifactCount: len(artifactPaths),
 				}
 			}
@@ -831,35 +919,6 @@ func defaultWorkdir(explicit string) string {
 		return "."
 	}
 	return wd
-}
-
-func resolveSingleSecretURI(ctx context.Context, reg *secrets.Registry, factory spec.Factory, uri string) (string, error) {
-	providerID, path, err := spec.ParseSecretURI(uri)
-	if err != nil {
-		return "", err
-	}
-	if _, ok := factory.SecretProviders[providerID]; !ok {
-		return "", fmt.Errorf("undeclared secretProvider %q", providerID)
-	}
-	// Resolve cleanly via a single-purpose synthetic project lookup so Registry enforces the exact same driver rules.
-	tmpFactory := spec.Factory{
-		SecretProviders: factory.SecretProviders,
-		Projects: map[string]spec.Project{
-			"_internal_github_app": {
-				Repo:           "internal/internal",
-				DefaultRuntime: "internal",
-				Secrets: map[string]spec.SecretSpec{
-					"APP_KEY": {Ref: providerID + "://" + path, Inject: "env"},
-				},
-			},
-		},
-	}
-	res, err := reg.ResolveProjectSecrets(ctx, tmpFactory, "_internal_github_app", "")
-	if err != nil {
-		return "", err
-	}
-	defer res.Cleanup()
-	return res.ByKey["APP_KEY"], nil
 }
 
 func makeGroupWritable(root string) error {

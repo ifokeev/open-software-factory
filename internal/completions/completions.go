@@ -28,7 +28,13 @@ func Generate(shell string) (string, error) {
 func DynamicCandidates(kind, dir string) []string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "doctor-scopes":
-		return []string{"all", "secrets", "providers", "ingress", "runtimes"}
+		return []string{"all", "secrets", "providers", "artifacts", "ingress", "runtimes"}
+	case "artifact-stores":
+		tree, err := spec.LoadFactoryTree(dir)
+		if err != nil {
+			return nil
+		}
+		return spec.SortedKeys(tree.ArtifactStores)
 	case "tools":
 		return scaffold.SupportedTools()
 	case "harnesses":
@@ -95,7 +101,7 @@ _osf_completions() {
   case "${cmd}" in
     doctor)
       if [[ "${cur}" == -* ]]; then
-        COMPREPLY=( $(compgen -W "--factory-dir --manifest --probe --json" -- "${cur}") )
+        COMPREPLY=( $(compgen -W "--factory-dir --manifest --probe --local-shim --json" -- "${cur}") )
       else
         local scopes
         scopes="$(osf __complete doctor-scopes . 2>/dev/null)"
@@ -112,7 +118,13 @@ _osf_completions() {
       fi
       ;;
     state)
-      if [[ ${COMP_CWORD} -eq 2 ]]; then
+      if [[ "${prev}" == "--store" ]]; then
+        local stores
+        stores="$(osf __complete artifact-stores . 2>/dev/null)"
+        COMPREPLY=( $(compgen -W "${stores}" -- "${cur}") )
+      elif [[ "${cur}" == -* ]]; then
+        COMPREPLY=( $(compgen -W "--factory-dir --project --branch --state-dir --store --json" -- "${cur}") )
+      elif [[ ${COMP_CWORD} -eq 2 ]]; then
         COMPREPLY=( $(compgen -W "list show reset" -- "${cur}") )
       elif [[ ${COMP_CWORD} -eq 3 ]]; then
         local autos
@@ -157,7 +169,7 @@ _osf() {
     'upgrade:Refresh bundled agent skills, rules, and optional workflows'
     'validate:Validate osfs/0.1 specs and invariants'
     'compile:Compile deterministic Cloudflare ingress manifest'
-    'doctor:Run read-only preflight checks (secrets, providers, ingress, runtimes)'
+    'doctor:Run read-only preflight checks (secrets, providers, artifacts, ingress, runtimes)'
     'resolve-dispatch:Validate dispatch inputs and print execution plan'
     'status:Inspect automations, UTC schedule, runs, and runtime health'
     'harnesses:List built-in coding CLI harness adapters'

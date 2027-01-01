@@ -1,7 +1,9 @@
 package state
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -15,7 +17,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ifokeev/open-software-factory/internal/doctor"
 	"github.com/ifokeev/open-software-factory/internal/secrets"
 )
 
@@ -30,14 +31,36 @@ const (
 
 // ArtifactRef records a validated saved file path, integrity digest, and summary across runs.
 type ArtifactRef struct {
-	Name      string    `json:"name,omitempty"`
-	Path      string    `json:"path"`
-	Scope     string    `json:"scope,omitempty"` // "artifact" | "repo"
-	SHA256    string    `json:"sha256,omitempty"`
-	SizeBytes int64     `json:"sizeBytes,omitempty"`
-	MediaType string    `json:"mediaType,omitempty"`
-	Summary   string    `json:"summary,omitempty"`
-	CreatedAt time.Time `json:"createdAt,omitempty"`
+	Name        string    `json:"name,omitempty"`
+	Path        string    `json:"path"`
+	Scope       string    `json:"scope,omitempty"` // "artifact" | "repo"
+	SHA256      string    `json:"sha256,omitempty"`
+	SizeBytes   int64     `json:"sizeBytes,omitempty"`
+	MediaType   string    `json:"mediaType,omitempty"`
+	Summary     string    `json:"summary,omitempty"`
+	CreatedAt   time.Time `json:"createdAt,omitempty"`
+	DownloadURL string    `json:"downloadUrl,omitempty"` // ephemeral presigned GET URL; stripped before save
+}
+
+var crockfordEncoding = base32.NewEncoding("0123456789abcdefghjkmnpqrstvwxyz").WithPadding(base32.NoPadding)
+
+// GeneratePrivateShareKey builds a collision-proof, path-private object key using 16 random bytes
+// encoded in lowercase Crockford base32 (`<prefix>/<26-char-id>/<basename>`).
+func GeneratePrivateShareKey(prefix, filename string) (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("generate random share id: %w", err)
+	}
+	base := path.Base(strings.ReplaceAll(strings.TrimSpace(filename), "\\", "/"))
+	if base == "" || base == "." || base == "/" || base == ".." {
+		base = "artifact"
+	}
+	cleanPrefix := strings.Trim(strings.ReplaceAll(strings.TrimSpace(prefix), "\\", "/"), "/")
+	id := crockfordEncoding.EncodeToString(raw[:])
+	if cleanPrefix == "" {
+		return id + "/" + base, nil
+	}
+	return cleanPrefix + "/" + id + "/" + base, nil
 }
 
 // AutomationState is the broker-verified, secret-free cross-run JSON envelope persisted for an automation.
@@ -159,6 +182,9 @@ func ValidateAndMerge(prev *AutomationState, rawOut []byte, opts MergeOptions) (
 		next.Artifacts = append([]ArtifactRef(nil), prev.Artifacts...)
 		next.Data = cloneMap(prev.Data)
 	}
+	for i := range next.Artifacts {
+		next.Artifacts[i].DownloadURL = ""
+	}
 	next.RunCount++
 
 	trimmedOut := strings.TrimSpace(string(rawOut))
@@ -223,6 +249,10 @@ func ValidateAndMerge(prev *AutomationState, rawOut []byte, opts MergeOptions) (
 	}
 	if err := checkMapForSuspiciousLiterals("data", next.Data); err != nil {
 		return nil, nil, err
+	}
+	// Strip ephemeral presigned URLs so expired query signatures never persist in remote state.
+	for i := range next.Artifacts {
+		next.Artifacts[i].DownloadURL = ""
 	}
 
 	// Refuse persisting any plaintext secret or credential signature inside the serialized JSON envelope.
@@ -378,13 +408,13 @@ func checkMapForSuspiciousLiterals(prefix string, m map[string]any) error {
 						return err
 					}
 				} else if s, ok := item.(string); ok {
-					if doctor.ContainsSecretSignature(s) {
+					if secrets.ContainsSecretSignature(s) {
 						return fmt.Errorf("security policy denied: secret pattern detected in %s[%d]", nextPath, i)
 					}
 				}
 			}
 		case string:
-			if doctor.IsSuspiciousKeyValue(k, typed) || doctor.ContainsSecretSignature(typed) {
+			if secrets.IsSuspiciousKeyValue(k, typed) || secrets.ContainsSecretSignature(typed) {
 				return fmt.Errorf("security policy denied: potential plaintext credential detected at %s", nextPath)
 			}
 		}
@@ -393,7 +423,7 @@ func checkMapForSuspiciousLiterals(prefix string, m map[string]any) error {
 }
 
 func scanBytesForSecrets(contextLabel string, raw []byte, secretsByKey map[string]string) error {
-	if doctor.ContainsSecretSignature(string(raw)) {
+	if secrets.ContainsSecretSignature(string(raw)) {
 		return fmt.Errorf("security policy denied: credential signature detected in %s; refusing to persist state", contextLabel)
 	}
 	if len(secretsByKey) > 0 {

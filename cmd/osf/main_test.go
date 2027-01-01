@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -119,6 +120,90 @@ func TestCLIHelpAndSubcommandsJSON(t *testing.T) {
 		}
 		if !strings.Contains(resetOut.String(), `"reset": true`) {
 			t.Fatalf("unexpected state reset output: %s", resetOut.String())
+		}
+	})
+
+	t.Run("doctor artifacts --local-shim and state --store with local store", func(t *testing.T) {
+		factoryDir := t.TempDir()
+		storeDir := filepath.Join(t.TempDir(), "art-store")
+		write := func(rel, body string) {
+			p := filepath.Join(factoryDir, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatalf("mkdir %s: %v", p, err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatalf("write %s: %v", p, err)
+			}
+		}
+		write("factory.yaml", `schemaVersion: "osfs/0.1"
+name: test-art
+github:
+  allowedActorIds: [11111]
+  branchPrefix: "factory/"
+  draftPrOnly: true
+projects:
+  app:
+    repo: "org/app"
+    defaultRuntime: local
+defaults:
+  harness: codex
+  timeout: 15m
+  maxConcurrentRuns: 1
+`)
+		write("secrets/envp.yaml", "type: env\nprefix: \"OSF_\"\n")
+		write("artifacts/local-art.yaml", "type: local\npath: \""+storeDir+"\"\nprefix: \"state/\"\n")
+		write("runtimes/local.yaml", `location: local
+os: linux
+arch: arm64
+slots: 1
+isolation: vm
+runnerLabels: ["self-hosted", "osf"]
+harnesses:
+  codex:
+    command: codex
+    authMode: subscription
+    sandboxMode: workspace-write
+projects: [app]
+`)
+		write("automations/sweep.md", `---
+project: app
+concurrency: queue
+triggers: [manual]
+state:
+  enabled: true
+  artifacts: local-art
+---
+Run sweep.
+`)
+
+		var docOut bytes.Buffer
+		if err := runWithWriters([]string{"doctor", "artifacts", factoryDir, "--local-shim", "--json"}, strings.NewReader(""), &docOut); err != nil {
+			t.Fatalf("doctor artifacts --local-shim failed: %v\n%s", err, docOut.String())
+		}
+		if !strings.Contains(docOut.String(), `"check": "artifacts.local_shim"`) || !strings.Contains(docOut.String(), `"ok": true`) {
+			t.Fatalf("unexpected doctor artifacts output: %s", docOut.String())
+		}
+
+		// Seed local store using FileStore and inspect via `osf state show --store local-art`.
+		fsStore := &state.FileStore{BaseDir: storeDir}
+		st, _, err := state.ValidateAndMerge(nil, []byte(`{"cursor":{"rev":9}}`), state.MergeOptions{
+			AutomationID: "sweep",
+			Project:      "app",
+			Now:          time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC),
+		})
+		if err != nil {
+			t.Fatalf("ValidateAndMerge: %v", err)
+		}
+		if _, err := fsStore.Save(context.Background(), st, "", nil); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+
+		var showOut bytes.Buffer
+		if err := runWithWriters([]string{"state", "show", "sweep", factoryDir, "--store", "local-art", "--json"}, strings.NewReader(""), &showOut); err != nil {
+			t.Fatalf("state show --store local-art failed: %v\n%s", err, showOut.String())
+		}
+		if !strings.Contains(showOut.String(), `"rev": 9`) {
+			t.Fatalf("unexpected state show --store output: %s", showOut.String())
 		}
 	})
 }

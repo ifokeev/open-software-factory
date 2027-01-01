@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-software-factory.dev/schemas/osfs-0.1/artifact-store.schema.json",
+  "title": "artifacts/<store>.yaml (osfs/0.1)",
+  "description": "Declarative external artifact and cross-run state store under artifacts/<id>.yaml (contains zero plaintext secrets).",
+  "type": "object",
+  "required": [
+    "type"
+  ],
+  "additionalProperties": false,
+  "patternProperties": {
+    "^x-": {}
+  },
+  "properties": {
+    "description": {
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Optional human-readable description of this artifact store."
+    },
+    "type": {
+      "type": "string",
+      "description": "Artifact storage backend type (zero plaintext credentials stored in YAML).",
+      "enum": [
+        "r2",
+        "s3",
+        "gcs",
+        "git-repo",
+        "cloudflare-artifacts",
+        "local"
+      ]
+    },
+    "accountId": {
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Cloudflare account ID (required for type=r2 and type=cloudflare-artifacts)."
+    },
+    "bucket": {
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Object storage bucket name (required for type=r2, type=s3, and type=gcs)."
+    },
+    "region": {
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "AWS or S3-compatible region (required for type=s3)."
+    },
+    "endpoint": {
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Optional custom S3-compatible or local-shim HTTP(S) endpoint URL."
+    },
+    "forcePathStyle": {
+      "type": "boolean",
+      "default": false,
+      "description": "Use path-style S3 addressing (useful for MinIO, self-hosted S3, and local shims)."
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^[^/\\s]+/[^/\\s]+$",
+      "description": "Dedicated private GitHub repository (`owner/name`) for type=git-repo."
+    },
+    "namespace": {
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Cloudflare Artifacts namespace (required for type=cloudflare-artifacts)."
+    },
+    "branch": {
+      "type": "string",
+      "default": "main",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,63}$",
+      "description": "Target Git branch for type=git-repo or type=cloudflare-artifacts."
+    },
+    "path": {
+      "$ref": "#/$defs/nonEmptyString",
+      "description": "Host directory path outside `workdirRoot` (required for type=local)."
+    },
+    "prefix": {
+      "$ref": "#/$defs/nonEmptyString",
+      "default": "state/",
+      "description": "Hard key or directory prefix ceiling scoping every automation/project inside this store."
+    },
+    "auth": {
+      "$ref": "#/$defs/artifactAuth",
+      "description": "Credential reference configuration reusing `secrets/<id>.yaml` `<provider>://<path>` URIs."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "r2"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "accountId",
+          "bucket",
+          "auth"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "s3"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "bucket",
+          "region",
+          "auth"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "gcs"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "bucket",
+          "auth"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "git-repo"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "repo"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "cloudflare-artifacts"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "accountId",
+          "namespace",
+          "auth"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "local"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "path"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "artifactAuth": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "temp-credentials",
+            "sts-assume-role",
+            "downscoped-token",
+            "access-token",
+            "github-app",
+            "api-token",
+            "token",
+            "static"
+          ],
+          "description": "Authentication and temporary credential exchange mode."
+        },
+        "ttl": {
+          "type": "string",
+          "default": "15m",
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$",
+          "description": "Lifetime of broker-minted temporary credentials or presigned URLs."
+        },
+        "roleArn": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "AWS IAM role ARN for `sts-assume-role`."
+        },
+        "apiTokenRef": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Secret URI referencing a Cloudflare API token for R2 temp credentials or Cloudflare Artifacts."
+        },
+        "parentAccessKeyIdRef": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Secret URI referencing the parent R2 access key ID for `temp-credentials`."
+        },
+        "accessKeyIdRef": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Secret URI referencing an S3/R2 access key ID."
+        },
+        "secretAccessKeyRef": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Secret URI referencing an S3/R2 secret access key."
+        },
+        "serviceAccountKeyRef": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Secret URI referencing a GCP service account JSON key for `downscoped-token`."
+        },
+        "targetServiceAccount": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Optional GCP service account email for IAM impersonation when omitting `serviceAccountKeyRef`."
+        },
+        "tokenRef": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Secret URI referencing a bearer or Git token (`access-token` or `token`)."
+        },
+        "appId": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Optional GitHub App ID override for `git-repo` (`github-app` mode)."
+        },
+        "appPrivateKeyRef": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Optional secret URI override for the GitHub App private key PEM (`git-repo`)."
+        }
+      }
+    }
+  }
+}

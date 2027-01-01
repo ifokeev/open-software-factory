@@ -95,16 +95,17 @@ func cliCatalog() CLISchemaCatalog {
 			},
 			{
 				Name:        "doctor",
-				Usage:       "osf doctor [all|secrets|providers|ingress|runtimes] [dir] [--manifest path] [--probe] [--json]",
-				Description: "Run read-only, value-free preflight checks across plaintext secrets, provider tools, manifest parity, and runtimes.",
+				Usage:       "osf doctor [all|secrets|providers|artifacts|ingress|runtimes] [dir] [--manifest path] [--probe] [--local-shim] [--json]",
+				Description: "Run read-only, value-free preflight checks across plaintext secrets, provider tools, artifact stores, manifest parity, and runtimes.",
 				Args: []ArgSchema{
-					{Name: "scope", Default: "all", Description: "Diagnostic scope: all, secrets, providers, ingress, or runtimes"},
+					{Name: "scope", Default: "all", Description: "Diagnostic scope: all, secrets, providers, artifacts, ingress, or runtimes"},
 					{Name: "dir", Default: ".", Description: "Factory repository root"},
 				},
 				Flags: []FlagSchema{
 					{Name: "factory-dir", Type: "string", Description: "Named factory directory override"},
 					{Name: "manifest", Type: "string", Description: "Compiled manifest.json path to verify parity against"},
-					{Name: "probe", Type: "bool", Default: "false", Description: "Execute read-only live CLI auth probes for external secret vaults"},
+					{Name: "probe", Type: "bool", Default: "false", Description: "Execute read-only live auth probes for external secret vaults and artifact stores"},
+					{Name: "local-shim", Type: "bool", Default: "false", Description: "Run loopback SigV4 S3 smoke test for artifact stores with zero cloud credentials"},
 					{Name: "json", Type: "bool", Default: "false", Description: "Emit structured JSON output"},
 				},
 			},
@@ -187,8 +188,8 @@ func cliCatalog() CLISchemaCatalog {
 			},
 			{
 				Name:        "state",
-				Usage:       "osf state <list|show|reset> [automation-id] [dir] [flags]",
-				Description: "Inspect or reset Tier 3 cross-run automation state (cursors & artifact paths) stored on osf-state or --state-dir.",
+				Usage:       "osf state <list|show|reset> [automation-id] [dir] [--store id] [flags]",
+				Description: "Inspect or reset Tier 3 cross-run automation state (cursors & artifact paths) stored on osf-state, an artifacts/<id>.yaml store, or --state-dir.",
 				Subcommands: []CommandSchema{
 					{Name: "list", Usage: "osf state list [dir] [flags]", Description: "List persisted automation state entries"},
 					{Name: "show", Usage: "osf state show <automation-id> [dir] [flags]", Description: "Print cursor, data, and saved artifact paths for one automation"},
@@ -199,6 +200,7 @@ func cliCatalog() CLISchemaCatalog {
 					{Name: "project", Type: "string", Description: "Project ID override when automation cannot be auto-resolved"},
 					{Name: "branch", Type: "string", Default: "osf-state", Description: "Orphan Git state branch name"},
 					{Name: "state-dir", Type: "string", Description: "Local state directory path instead of orphan Git branch"},
+					{Name: "store", Type: "string", Description: "Artifact store ID from artifacts/<id>.yaml (defaults to automation state.artifacts)"},
 					{Name: "json", Type: "bool", Default: "false", Description: "Emit structured JSON output"},
 				},
 			},

@@ -46,11 +46,12 @@ func LoadFactoryTree(rootDir string) (*FactoryTree, error) {
 	}
 
 	tree := &FactoryTree{
-		RootDir:     absRoot,
-		Triggers:    make(map[string]TriggerDef),
-		Runtimes:    make(map[string]Runtime),
-		Automations: make(map[string]Automation),
-		Skills:      make(map[string]Skill),
+		RootDir:        absRoot,
+		Triggers:       make(map[string]TriggerDef),
+		ArtifactStores: make(map[string]ArtifactStore),
+		Runtimes:       make(map[string]Runtime),
+		Automations:    make(map[string]Automation),
+		Skills:         make(map[string]Skill),
 	}
 
 	factoryBytes, err := os.ReadFile(filepath.Join(absRoot, "factory.yaml"))
@@ -69,6 +70,9 @@ func LoadFactoryTree(rootDir string) (*FactoryTree, error) {
 	tree.EncryptedSecretFiles = encFiles
 
 	if err := loadTriggers(absRoot, tree.Triggers); err != nil {
+		return nil, err
+	}
+	if err := loadArtifactStores(absRoot, tree.ArtifactStores); err != nil {
 		return nil, err
 	}
 	if err := loadRuntimes(absRoot, tree.Runtimes); err != nil {
@@ -184,6 +188,35 @@ func loadTriggers(root string, out map[string]TriggerDef) error {
 			}
 		}
 		out[id] = td
+	}
+	return nil
+}
+
+func loadArtifactStores(root string, out map[string]ArtifactStore) error {
+	dir := filepath.Join(root, "artifacts")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read artifacts/: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".yaml" {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".yaml")
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return fmt.Errorf("read artifacts/%s: %w", entry.Name(), err)
+		}
+		var st ArtifactStore
+		if err := yaml.Unmarshal(raw, &st); err != nil {
+			return fmt.Errorf("parse artifacts/%s: %w", entry.Name(), err)
+		}
+		st.ID = id
+		st.BaseDir = root
+		out[id] = st
 	}
 	return nil
 }

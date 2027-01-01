@@ -80,6 +80,40 @@
       "type": "string",
       "pattern": "^[0-9a-fA-F]{64}$",
       "description": "Expected SHA-256 fingerprint of signed factory spec files for drift detection."
+    },
+    "allowedArtifactStores": {
+      "type": "object",
+      "description": "Pinned external artifact stores (`id -> {type, target, prefix}`) permitted on this VM.",
+      "propertyNames": {
+        "$ref": "#/$defs/nonEmptyString"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "type",
+          "target"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "r2",
+              "s3",
+              "gcs",
+              "git-repo",
+              "cloudflare-artifacts",
+              "local"
+            ]
+          },
+          "target": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "prefix": {
+            "type": "string"
+          }
+        }
+      }
     }
   },
   "$defs": {

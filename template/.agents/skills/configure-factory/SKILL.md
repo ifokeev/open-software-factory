@@ -1,11 +1,11 @@
 ---
 name: configure-factory
-description: Author, edit, and validate Open Software Factory (osfs/0.1) YAML and Markdown configurations including factory.yaml, secrets/, triggers/, runtimes/, automations/, and skills/.
+description: Author, edit, and validate Open Software Factory (osfs/0.1) YAML and Markdown configurations including factory.yaml, secrets/, triggers/, artifacts/, runtimes/, automations/, and skills/.
 ---
 
 # Configure Open Software Factory (`osfs/0.1`)
 
-Use this skill whenever the operator asks you to create, modify, or debug configuration files in this factory control repository (`factory.yaml`, `secrets/`, `triggers/`, `runtimes/`, `automations/`, or `skills/`).
+Use this skill whenever the operator asks you to create, modify, or debug configuration files in this factory control repository (`factory.yaml`, `secrets/`, `triggers/`, `artifacts/`, `runtimes/`, `automations/`, or `skills/`).
 
 ## Scope & Isolation Rule
 
@@ -126,7 +126,32 @@ Remember: `auth.secretBinding` names a secret configured in Cloudflare Worker se
 
 ---
 
-## 4. `runtimes/<name>.yaml`
+## 4. `artifacts/<id>.yaml` (Pluggable Artifact & State Stores)
+
+Defines optional external storage backends for cross-run cursors and artifacts referenced by `state.artifacts` in `automations/<id>.md`. Top-level keys: `type` (required: `r2`, `s3`, `gcs`, `git-repo`, `cloudflare-artifacts`, `local`), `description`, `accountId`, `bucket`, `region`, `endpoint`, `forcePathStyle`, `repo`, `namespace`, `branch`, `path`, `prefix`, and `auth`.
+
+- Reuse `secrets/<id>.yaml` `<provider>://<path>` URIs inside `auth` (`apiTokenRef`, `parentAccessKeyIdRef`, `accessKeyIdRef`, `secretAccessKeyRef`, `serviceAccountKeyRef`, `tokenRef`, `appPrivateKeyRef`). Never store plaintext credentials in `artifacts/*.yaml`.
+- Store IDs cannot contain `__` (and `cloudflare-artifacts` stores also forbid `__` in `prefix`), and `artifacts/` rejects subdirectories or non-YAML files.
+- `attachMode: presigned-read` is supported on `r2`, `s3`, and `gcs` only (rejected on `git-repo`, `cloudflare-artifacts`, and `local`).
+
+<!-- osf-schema: artifact-store -->
+```yaml
+# artifacts/r2-state.yaml
+description: "Scoped R2 bucket for cross-run cursors and artifacts"
+type: r2
+accountId: "0123456789abcdef0123456789abcdef"
+bucket: "osf-artifacts-prod"
+prefix: "state/"
+auth:
+  type: temp-credentials
+  ttl: 15m
+  apiTokenRef: "op-app://cloudflare/r2-token-mint"
+  parentAccessKeyIdRef: "op-app://cloudflare/r2-parent-access-key-id"
+```
+
+---
+
+## 5. `runtimes/<name>.yaml`
 
 Defines a local or remote execution host. Built-in harness keys include `codex`, `claude-code`, `antigravity` (`agy`), `muse`, `deepseek` (`dsh`), `opencode`, `gemini`, `aider`, `goose`, `amp`, `cline`, `cursor`, `copilot`, or any custom profile name paired with `adapter:` (use `adapter: custom` + `args` + optional `promptMode` for arbitrary CLIs). Required keys: `location`, `os`, `arch`, `slots`, `isolation`, `runnerLabels`, `harnesses`, `projects`.
 
@@ -157,7 +182,7 @@ ssh:                                          # Optional
 
 ---
 
-## 5. `automations/<id>.md`
+## 6. `automations/<id>.md`
 
 YAML frontmatter (`enabled?`, `project`, `runtime?`, `harness?`, `concurrency`, `timeout?`, `approvalEnvironment?`, `trustCloudflareHmac?`, `triggers`, `checks?`, `review?`, `retry?`, `state?`) followed by the Markdown task prompt.
 
@@ -192,12 +217,14 @@ retry:                                        # Optional Cloudflare Ingress work
   maxAttempts: 5
   cooldown: 5m
   circuitBreakerThreshold: 3
-state:                                        # Optional cross-run cursor and artifact file state (isolated branch)
+state:                                        # Optional cross-run cursor and artifact file state (isolated branch or artifacts/<id>.yaml)
   enabled: false
+  # artifacts: r2-state                         # Optional artifacts/<id>.yaml store ID
+  # attachMode: sync                            # "sync" | "presigned-read" (r2/s3/gcs only)
   branch: osf-state
   maxBytes: 65536
   persistArtifacts: false
-  artifactMaxBytes: 1048576
+  artifactMaxBytes: 1048576                     # Up to 104857600 (100 MiB) on external stores
 ---
 Investigate the requested task and open a reviewable draft PR on `factory/*`.
 ```
@@ -209,7 +236,7 @@ Cross-file invariants enforced by `osf validate`:
 
 ---
 
-## 6. `skills/<slug>/SKILL.md`
+## 7. `skills/<slug>/SKILL.md`
 
 Target-repo global skill bundle:
 - Directory slug `<slug>` **must** equal frontmatter `name`.
@@ -218,21 +245,22 @@ Target-repo global skill bundle:
 
 ---
 
-## 7. Mandatory Verification & Operator Follow-up Checklist
+## 8. Mandatory Verification & Operator Follow-up Checklist
 
 After **every** edit to factory configuration:
 
-1. Validate schemas, check for leaked plaintext secrets, and compile the manifest:
+1. Validate schemas, check for leaked plaintext secrets, simulate the dispatch matrix, test the zero-cloud SigV4 artifact shim, and compile the manifest:
    ```bash
    osf validate .
-   osf doctor .
+   osf doctor . --local-shim
    osf compile . --out manifest.json
    ```
-3. *(Optional)* Dry-run a broker execution plan locally:
+2. *(Optional)* Probe external artifact store read credentials or dry-run a broker plan locally:
    ```bash
-   osf-run --factory-dir . --automation <id> --repo <owner/name> --actor-id <id> --dry-run
+   osf doctor artifacts --probe .
+   osf-run --factory-dir . --automation <id> --repo <owner/name> --actor-id <id> --dry-run --probe-state
    ```
-4. Explicitly notify the user if follow-up operational steps are needed:
-   - Added/changed `secrets/` host credentials → set the token or `SOPS_AGE_KEY_FILE` in `/etc/osf/env` (`0600`) on the VM.
-   - Changed `factory.yaml` (`projects`, `allowedActorIds`, `secrets`, `triggers/`, `runtimes/`, `automations/`, `skills/`) → re-run `osf runtime bootstrap <runtime>` to update `/etc/osf/runner-policy.yaml` if host policy changed.
+3. Explicitly notify the user if follow-up operational steps are needed:
+   - Added/changed `secrets/` or `artifacts/` host credentials → set the token or `SOPS_AGE_KEY_FILE` in `/etc/osf/env` (`0600`) on the VM.
+   - Changed `factory.yaml` (`projects`, `allowedActorIds`, `secrets`, `triggers/`, `artifacts/`, `runtimes/`, `automations/`, `skills/`) → re-run `osf runtime bootstrap <runtime>` to update `/etc/osf/runner-policy.yaml` if host policy changed.
    - Added a new webhook `auth.secretBinding` → set that secret on Cloudflare Workers (`cf secret put` / Cloudflare dashboard) and redeploy `deploy-ingress.yml`.

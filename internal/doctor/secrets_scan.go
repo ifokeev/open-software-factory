@@ -5,46 +5,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/ifokeev/open-software-factory/internal/secrets"
 	"github.com/ifokeev/open-software-factory/internal/spec"
 	"gopkg.in/yaml.v3"
-)
-
-var (
-	// High-confidence token signatures matching known secret formats.
-	tokenLeakPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`ops_eyJ[A-Za-z0-9_-]{10,}`),
-		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{20,}`),
-		regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`),
-		regexp.MustCompile(`sk-[A-Za-z0-9_-]{20,}`),
-		regexp.MustCompile(`sk-ant-[A-Za-z0-9_-]{20,}`),
-		regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
-		regexp.MustCompile(`xox[baprs]-[A-Za-z0-9-]{10,}`),
-		regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+PRIVATE KEY-----`),
-	}
-
-	envIdentifierPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,}$`)
-	placeholderPattern   = regexp.MustCompile(`^(<[^>]+>|redacted|\*+|x+|example|placeholder|changeme|none|null)$`)
-
-	sensitiveKeyNames = map[string]bool{
-		"token":          true,
-		"apikey":         true,
-		"api_key":        true,
-		"password":       true,
-		"passwd":         true,
-		"secret":         true,
-		"privatekey":     true,
-		"private_key":    true,
-		"webhooksecret":  true,
-		"webhook_secret": true,
-		"accesstoken":    true,
-		"access_token":   true,
-		"clientsecret":   true,
-		"client_secret":  true,
-	}
 )
 
 // ScanSecrets performs a read-only, value-free scan of factory YAML, Markdown frontmatter,
@@ -64,7 +30,7 @@ func ScanSecrets(rootDir string) []Finding {
 		filesScanned++
 		text := string(rawBytes)
 
-		// Reject disallowed file extensions inside secrets/ (e.g. .env, .pem, .key, .json).
+		// Reject disallowed file extensions inside secrets/ or artifacts/ (e.g. .env, .pem, .key, .json).
 		if strings.HasPrefix(rel, "secrets/") && !strings.HasSuffix(rel, ".enc.yaml") &&
 			filepath.Ext(rel) != ".yaml" && filepath.Base(rel) != "README.md" && filepath.Base(rel) != ".gitkeep" {
 			findings = append(findings, Finding{
@@ -76,22 +42,30 @@ func ScanSecrets(rootDir string) []Finding {
 				Remediation: "Remove plaintext files from secrets/ and configure <provider>.yaml or SOPS *.enc.yaml instead.",
 			})
 		}
+		if strings.HasPrefix(rel, "artifacts/") &&
+			filepath.Ext(rel) != ".yaml" && filepath.Base(rel) != "README.md" && filepath.Base(rel) != ".gitkeep" {
+			findings = append(findings, Finding{
+				Scope:       ScopeSecrets,
+				Check:       "secrets.disallowed_file",
+				Status:      StatusFail,
+				File:        rel,
+				Message:     "unexpected file type in artifacts/ directory (only declarative <store>.yaml files allowed)",
+				Remediation: "Remove raw binaries or credentials from artifacts/ and store artifacts via external backends instead.",
+			})
+		}
 
 		// 1. Line-by-line signature scan (without ever copying the matched secret text).
 		for idx, line := range strings.Split(text, "\n") {
-			for _, pat := range tokenLeakPatterns {
-				if pat.MatchString(line) {
-					findings = append(findings, Finding{
-						Scope:       ScopeSecrets,
-						Check:       "secrets.token_signature",
-						Status:      StatusFail,
-						File:        rel,
-						Line:        idx + 1,
-						Message:     "high-confidence plaintext token or private key block detected",
-						Remediation: "Revoke the exposed credential, move it to your secret vault, and reference it with <provider>://<path>.",
-					})
-					break
-				}
+			if secrets.ContainsSecretSignature(line) {
+				findings = append(findings, Finding{
+					Scope:       ScopeSecrets,
+					Check:       "secrets.token_signature",
+					Status:      StatusFail,
+					File:        rel,
+					Line:        idx + 1,
+					Message:     "high-confidence plaintext token or private key block detected",
+					Remediation: "Revoke the exposed credential, move it to your secret vault, and reference it with <provider>://<path>.",
+				})
 			}
 		}
 
@@ -129,7 +103,7 @@ func collectScanFiles(rootDir string) []string {
 	}
 	checkAdd("factory.yaml")
 
-	for _, dir := range []string{"secrets", "triggers", "runtimes", "automations", "skills", ".github/workflows"} {
+	for _, dir := range []string{"secrets", "triggers", "artifacts", "runtimes", "automations", "skills", ".github/workflows"} {
 		absSub := filepath.Join(rootDir, filepath.FromSlash(dir))
 		_ = filepath.WalkDir(absSub, func(path string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil || d.IsDir() {
@@ -269,36 +243,15 @@ func scanYAMLKeys(rel string, raw []byte) []Finding {
 }
 
 func isSuspiciousKeyValue(key, value string) bool {
-	if !sensitiveKeyNames[strings.ToLower(strings.TrimSpace(key))] {
-		return false
-	}
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" || len(trimmed) < 6 {
-		return false
-	}
-	if strings.Contains(trimmed, "://") || strings.Contains(trimmed, "${{") || strings.HasPrefix(trimmed, "ENC[") {
-		return false
-	}
-	if envIdentifierPattern.MatchString(trimmed) {
-		return false
-	}
-	if placeholderPattern.MatchString(strings.ToLower(trimmed)) {
-		return false
-	}
-	return true
+	return secrets.IsSuspiciousKeyValue(key, value)
 }
 
 // ContainsSecretSignature reports whether text matches any high-confidence credential or private-key pattern.
 func ContainsSecretSignature(text string) bool {
-	for _, pat := range tokenLeakPatterns {
-		if pat.MatchString(text) {
-			return true
-		}
-	}
-	return false
+	return secrets.ContainsSecretSignature(text)
 }
 
 // IsSuspiciousKeyValue reports whether a key/value pair looks like a hardcoded credential literal.
 func IsSuspiciousKeyValue(key, value string) bool {
-	return isSuspiciousKeyValue(key, value)
+	return secrets.IsSuspiciousKeyValue(key, value)
 }

@@ -122,5 +122,73 @@ func CheckIngress(tree *spec.FactoryTree, manifestPath string) []Finding {
 		}
 	}
 
+	// Dispatch-matrix dry-run across every enabled automation x trigger combination.
+	out = append(out, checkDispatchMatrix(tree)...)
 	return out
+}
+
+func checkDispatchMatrix(tree *spec.FactoryTree) []Finding {
+	if len(tree.Factory.GitHub.AllowedActorIds) == 0 {
+		return []Finding{{
+			Scope:       ScopeIngress,
+			Check:       "ingress.dispatch_matrix",
+			Status:      StatusFail,
+			File:        "factory.yaml",
+			Message:     "github.allowedActorIds is empty; cannot simulate dispatch matrix",
+			Remediation: "Add at least one numeric GitHub actor ID under github.allowedActorIds.",
+		}}
+	}
+	actorID := tree.Factory.GitHub.AllowedActorIds[0]
+	tested := 0
+	var failures []Finding
+	for _, autoID := range spec.SortedKeys(tree.Automations) {
+		auto := tree.Automations[autoID]
+		if !auto.IsEnabled() {
+			continue
+		}
+		proj, ok := tree.Factory.Projects[auto.Project]
+		if !ok {
+			continue
+		}
+		for _, trig := range auto.Triggers {
+			req := spec.DispatchRequest{
+				AutomationID: autoID,
+				Repo:         proj.Repo,
+				ActorID:      actorID,
+			}
+			switch trig.Type {
+			case "manual":
+				req.TriggerType = "manual"
+			case "cron":
+				req.TriggerType = "cron"
+			case "webhook":
+				req.TriggerType = "webhook"
+				req.WebhookSource = trig.Source
+				req.Event = trig.Event
+				req.Label = trig.Label
+			default:
+				continue
+			}
+			tested++
+			if _, err := spec.ResolveDispatch(tree, req); err != nil {
+				failures = append(failures, Finding{
+					Scope:       ScopeIngress,
+					Check:       "ingress.dispatch_matrix",
+					Status:      StatusFail,
+					File:        "automations/" + autoID + ".md",
+					Message:     fmt.Sprintf("dispatch simulation failed for trigger %q: %v", trig.Name, err),
+					Remediation: "Fix automation triggers, runtime allowlist, or approvalEnvironment settings.",
+				})
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return failures
+	}
+	return []Finding{{
+		Scope:   ScopeIngress,
+		Check:   "ingress.dispatch_matrix",
+		Status:  StatusPass,
+		Message: fmt.Sprintf("Simulated %d enabled automation trigger route(s) via ResolveDispatch.", tested),
+	}}
 }
